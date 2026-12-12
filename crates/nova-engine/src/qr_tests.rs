@@ -1,0 +1,578 @@
+//! Pruebas del motor de sesiones con **procesos reales** (Linux: procfs + SIGSTOP/SIGCONT).
+//! No hay plataforma simulada: se lanzan copias reales de `sleep` como "juegos".
+
+use std::fs;
+use std::path::Path;
+use std::time::Duration;
+
+use nova_core::sessions::SessionState;
+use nova_providers::steam::SteamProvider;
+
+use super::*;
+
+fn engine(data: &Path) -> Arc<Engine> {
+    let dirs = DataDirs::at(data.to_path_buf()).unwrap();
+    let db = Database::open(&dirs.db_path()).unwrap();
+    Engine::new(dirs, db, vec![Arc::new(SteamProvider::with_root(data.join("no-steam")))])
+}
+
+/// Copia `sleep` a `<root>/Games/<name>/<name>` y lo registra como juego personalizado.
+/// (Se inserta directamente: la validación de la UI exige un ejecutable PE de Windows.)
+async fn add_game(e: &Arc<Engine>, root: &Path, name: &str) -> String {
+    let dir = root.join("Games").join(name);
+    fs::create_dir_all(&dir).unwrap();
+    let exe = dir.join(name);
+    fs::copy("/bin/sleep", &exe).unwrap();
+    let launch = nova_core::library::LaunchSpec::Executable {
+        path: exe.display().to_string(),
+        args: vec!["120".into()],
+        working_dir: None,
+    };
+    let dir_s = dir.display().to_string();
+    let id = e
+        .with_db(|db| {
+            db.library().insert_custom(
+                name,
+                &launch,
+                Some(&dir_s),
+                nova_core::library::LauncherRequirement::Unknown,
+                None,
+                now(),
+            )
+        })
+        .unwrap();
+    let report = nova_restore::compat::preliminary_report(Some(&dir), now());
+    e.with_db(|db| db.library().set_compat(&id, &report)).unwrap();
+    id.to_string()
+}
+
+/// Juego de prueba hecho con una copia de `python3` (proceso único) que ejecuta `code`.
+async fn add_py_game(e: &Arc<Engine>, root: &Path, name: &str, code: &str) -> String {
+    let dir = root.join("Games").join(name);
+    fs::create_dir_all(&dir).unwrap();
+    let exe = dir.join(name);
+    fs::copy("/usr/bin/python3", &exe).unwrap();
+    let launch = nova_core::library::LaunchSpec::Executable {
+        path: exe.display().to_string(),
+        args: vec!["-I".into(), "-c".into(), code.into()],
+        working_dir: None,
+    };
+    let dir_s = dir.display().to_string();
+    let id = e
+        .with_db(|db| {
+            db.library().insert_custom(name, &launch, Some(&dir_s), nova_core::library::LauncherRequirement::Unknown, None, now())
+        })
+        .unwrap();
+    let report = nova_restore::compat::preliminary_report(Some(&dir), now());
+    e.with_db(|db| db.library().set_compat(&id, &report)).unwrap();
+    id.to_string()
+}
+
+fn cpu_ticks(pid: u64) -> u64 {
+    let s = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    let rest: Vec<&str> = s.rsplit_once(')').map(|(_, r)| r.split_whitespace().collect()).unwrap_or_default();
+    rest.get(11).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0) + rest.get(12).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0)
+}
+
+async fn qr(e: &Arc<Engine>) -> Value {
+    e.handle(Request::QuickResumeState).await.unwrap()
+}
+
+async fn session_of(e: &Arc<Engine>, game: &str) -> Value {
+    let st = qr(e).await;
+    st["sessions"].as_array().unwrap().iter().find(|s| s["game_id"] == game).cloned().unwrap_or(Value::Null)
+}
+
+async fn wait_state(e: &Arc<Engine>, game: &str, state: &str) -> Value {
+    for _ in 0..60 {
+        let s = session_of(e, game).await;
+        if s["state"] == state {
+            return s;
+        }
+        e.watch_tick().await;
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+    panic!("la sesión de {game} no llegó a {state}: {}", session_of(e, game).await);
+}
+
+fn proc_state(pid: u64) -> char {
+    let s = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    s.rfind(')').and_then(|i| s[i + 2..].chars().next()).unwrap_or('?')
+}
+
+fn kill(pid: u64) {
+    // SAFETY: señal a un proceso hijo de la prueba.
+    unsafe {
+        libc::kill(pid as i32, libc::SIGKILL);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn launch_suspend_switch_resume_and_lose() {
+    let t = tempfile::tempdir().unwrap();
+    let e = engine(&t.path().join("data"));
+    let a = add_game(&e, t.path(), "alpha").await;
+    let b = add_game(&e, t.path(), "beta").await;
+
+    // 1. Lanzar desde NOVA → se identifica el proceso.
+    let r = e.handle(Request::GameLaunch { id: a.clone() }).await.unwrap();
+    assert_eq!(r["action"], "launched");
+    let sa = wait_state(&e, &a, "RUNNING").await;
+    assert_eq!(sa["tier"], "QR1");
+    let pid_a = sa["processes"][0]["pid"].as_u64().unwrap();
+    assert_eq!(proc_state(pid_a), 'S');
+    assert!(e.has_live_sessions());
+    // La biblioteca ve la sesión solo como indicador (dominios separados).
+    let g = e.handle(Request::GameGet { id: a.clone() }).await.unwrap();
+    assert_eq!(g["session"]["state"], "RUNNING");
+
+    // 2. Cambiar a beta: alpha se suspende de verdad (todos sus hilos detenidos).
+    let r = e.handle(Request::SwitchTo { game_id: b.clone(), confirm_qr0: false }).await.unwrap();
+    assert_eq!(r["previous"]["action"], "suspended");
+    let sa = session_of(&e, &a).await;
+    assert_eq!(sa["state"], "SUSPENDED");
+    assert_eq!(proc_state(pid_a), 'T');
+    assert!(sa["captured_at"].is_i64());
+    assert!(sa["committed_bytes"].is_u64(), "memoria comprometida medida");
+    // En Linux no se recorta el working set: no se inventa una cifra.
+    assert!(sa["resident_ram_freed_bytes"].is_null());
+    let sb = wait_state(&e, &b, "RUNNING").await;
+    let pid_b = sb["processes"][0]["pid"].as_u64().unwrap();
+    // alpha sigue suspendido mientras beta corre.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    e.watch_tick().await;
+    assert_eq!(session_of(&e, &a).await["state"], "SUSPENDED");
+    assert_eq!(proc_state(pid_a), 'T');
+
+    // 3. Volver a alpha: beta se suspende y alpha se reanuda (mismo PID, sin relanzar).
+    let r = e.handle(Request::SwitchTo { game_id: a.clone(), confirm_qr0: false }).await.unwrap();
+    assert_eq!(r["previous"]["action"], "suspended", "{r}");
+    let sa = session_of(&e, &a).await;
+    assert_eq!(sa["state"], "RUNNING");
+    assert_eq!(sa["processes"][0]["pid"].as_u64().unwrap(), pid_a, "no se creó un proceso nuevo");
+    assert!(sa["last_resumed_at"].is_i64());
+    assert_eq!(proc_state(pid_a), 'S');
+    assert_eq!(proc_state(pid_b), 'T');
+    assert_eq!(qr(&e).await["native_suspended"], 1);
+
+    // 4. Modo automático: varias sesiones a la vez mientras los recursos medidos lo permitan.
+    let id_a = sa["id"].as_str().unwrap().to_string();
+    let two = e.handle(Request::SessionSuspend { id: id_a.clone() }).await.unwrap();
+    assert_eq!(two["state"], "SUSPENDED");
+    assert!(two["suspend_ms"].is_u64(), "tiempo de suspensión medido");
+    assert_eq!((proc_state(pid_a), proc_state(pid_b)), ('T', 'T'), "dos juegos suspendidos a la vez");
+    let st = qr(&e).await;
+    assert_eq!(st["native_suspended"], 2);
+    assert_eq!(st["policy"]["mode"], "AUTO");
+    let back = e.handle(Request::SessionResume { id: id_a.clone() }).await.unwrap();
+    assert!(back["resume_ms"].is_u64(), "tiempo de reanudación medido");
+    assert_eq!(proc_state(pid_a), 'S');
+    // Límite manual: con beta suspendida y límite 1, suspender alpha se rechaza sin tocarlo.
+    e.handle(Request::QrSetMaxSuspended { value: 1 }).await.unwrap();
+    let err = e.handle(Request::SessionSuspend { id: id_a.clone() }).await.unwrap_err();
+    assert_eq!(err.code, "LIMIT");
+    assert_eq!(proc_state(pid_a), 'S', "el rechazo no toca el proceso");
+    e.handle(Request::QrSetMaxSuspended { value: 0 }).await.unwrap();
+    // Mediciones por juego registradas (mediana de reanudación disponible).
+    let sa = session_of(&e, &a).await;
+    assert!(sa["resume_median_ms"].is_u64());
+
+    // 5. Si el proceso suspendido muere, la sesión se marca perdida.
+    kill(pid_b);
+    let sb = wait_state(&e, &b, "FAILED").await;
+    assert_eq!(sb["failure"], "LOST");
+    assert_eq!(sb["recoverable"], false);
+    assert!(sb["actions"].as_array().unwrap().iter().any(|x| x == "discard"));
+    let id_b = sb["id"].as_str().unwrap().to_string();
+    e.handle(Request::SessionDiscard { id: id_b.clone(), confirm: false }).await.unwrap();
+    assert!(session_of(&e, &b).await.is_null());
+
+    // 6. Cerrar alpha: exige confirmación; luego cierre ordenado y la sesión termina.
+    let err = e.handle(Request::SessionClose { id: id_a.clone(), confirm: false }).await.unwrap_err();
+    assert_eq!(err.code, "CONFIRM_CLOSE");
+    e.handle(Request::SessionClose { id: id_a.clone(), confirm: true }).await.unwrap();
+    for _ in 0..40 {
+        e.watch_tick().await;
+        if session_of(&e, &a).await.is_null() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(session_of(&e, &a).await.is_null(), "sesión terminada al cerrarse el juego");
+    assert!(!e.has_live_sessions());
+
+    // Historial completo de transiciones.
+    let ev = e.handle(Request::SessionEvents { id: id_a }).await.unwrap();
+    let states: Vec<&str> = ev.as_array().unwrap().iter().filter_map(|x| x["to_state"].as_str()).collect();
+    for s in ["LAUNCHING", "RUNNING", "CAPTURING", "SUSPENDED", "RESTORING", "ENDED"] {
+        assert!(states.contains(&s), "falta {s} en {states:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn restart_reconciliation_and_reboot_detection() {
+    let t = tempfile::tempdir().unwrap();
+    let data = t.path().join("data");
+    let e = engine(&data);
+    let a = add_game(&e, t.path(), "gamma").await;
+    e.handle(Request::GameLaunch { id: a.clone() }).await.unwrap();
+    let s = wait_state(&e, &a, "RUNNING").await;
+    let id = s["id"].as_str().unwrap().to_string();
+    let pid = s["processes"][0]["pid"].as_u64().unwrap();
+    e.handle(Request::SessionSuspend { id: id.clone() }).await.unwrap();
+    assert_eq!(proc_state(pid), 'T');
+    drop(e);
+
+    // NOVA se reinicia con el juego aún suspendido: la sesión sigue siendo recuperable.
+    let e = engine(&data);
+    e.reconcile_sessions();
+    let s = session_of(&e, &a).await;
+    assert_eq!(s["state"], "SUSPENDED");
+    assert_eq!(s["recoverable"], true);
+    assert!(e.has_live_sessions());
+    drop(e);
+
+    // Simula un reinicio de Windows cambiando el arranque registrado (el proceso sigue vivo
+    // aquí, pero tras un reinicio real no existiría): la sesión se marca perdida por reinicio.
+    {
+        let db = Database::open(&data.join("nova.db")).unwrap();
+        let mut sess = db.sessions().find(&SessionId(id.clone())).unwrap().unwrap();
+        sess.boot_time = sess.boot_time.map(|b| b - 86_400);
+        db.sessions().save(&sess, Some(sess.state), None, now()).unwrap();
+    }
+    let e = engine(&data);
+    e.reconcile_sessions();
+    let s = session_of(&e, &a).await;
+    assert_eq!(s["state"], "FAILED");
+    assert_eq!(s["failure"], "LOST_REBOOT");
+    assert!(s["detail"].as_str().unwrap().contains("reinici"));
+    // Limpieza: el proceso real se reanuda y se termina.
+    unsafe {
+        libc::kill(pid as i32, libc::SIGCONT);
+    }
+    kill(pid);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn incompatible_games_open_normally_and_are_never_suspended() {
+    let t = tempfile::tempdir().unwrap();
+    let e = engine(&t.path().join("data"));
+    let a = add_game(&e, t.path(), "delta").await;
+    let b = add_game(&e, t.path(), "epsilon").await;
+    // Anticheat en la carpeta de delta → QR-0.
+    fs::create_dir_all(t.path().join("Games/delta/EasyAntiCheat")).unwrap();
+    let report = nova_restore::compat::preliminary_report(Some(&t.path().join("Games/delta")), now());
+    e.with_db(|db| db.library().set_compat(&GameId(a.clone()), &report)).unwrap();
+    e.handle(Request::GameLaunch { id: a.clone() }).await.unwrap();
+    let s = wait_state(&e, &a, "RUNNING").await;
+    assert_eq!(s["tier"], "QR0");
+    let pid = s["processes"][0]["pid"].as_u64().unwrap();
+    let id = s["id"].as_str().unwrap().to_string();
+    assert!(!s["actions"].as_array().unwrap().iter().any(|x| x == "suspend"));
+    let err = e.handle(Request::SessionSuspend { id: id.clone() }).await.unwrap_err();
+    assert_eq!(err.code, "QR0");
+
+    // Cambiar a otro juego exige confirmación y nunca suspende delta.
+    let err = e.handle(Request::SwitchTo { game_id: b.clone(), confirm_qr0: false }).await.unwrap_err();
+    assert_eq!(err.code, "CONFIRM_QR0");
+    assert!(err.message.contains("empezar de nuevo"));
+    let r = e.handle(Request::SwitchTo { game_id: b.clone(), confirm_qr0: true }).await.unwrap();
+    assert_eq!(r["previous"]["action"], "left_running");
+    assert_eq!(proc_state(pid), 'S', "QR-0 nunca se suspende");
+    let sb = wait_state(&e, &b, "RUNNING").await;
+    kill(pid);
+    kill(sb["processes"][0]["pid"].as_u64().unwrap());
+}
+
+/// QR-E de extremo a extremo con RetroArch real. Requiere `NOVA_TEST_RETROARCH="<retroarch>|<núcleo>|<rom>"`
+/// (y una sesión gráfica); sin la variable la prueba no hace nada.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn qre_real_retroarch_save_quit_restore() {
+    let Ok(spec) = std::env::var("NOVA_TEST_RETROARCH") else { return };
+    let parts: Vec<&str> = spec.split('|').collect();
+    let (ra, core, rom) = (parts[0], parts[1], parts[2]);
+    let t = tempfile::tempdir().unwrap();
+    let e = engine(&t.path().join("data"));
+    let launch = nova_core::library::LaunchSpec::Executable {
+        path: ra.into(),
+        args: vec!["-L".into(), core.into(), rom.into()],
+        working_dir: None,
+    };
+    let id = e
+        .with_db(|db| db.library().insert_custom("Retro", &launch, None, nova_core::library::LauncherRequirement::Unknown, None, now()))
+        .unwrap()
+        .to_string();
+    e.handle(Request::GameLaunch { id: id.clone() }).await.unwrap();
+    let s = wait_state(&e, &id, "RUNNING").await;
+    assert_eq!(s["tier"], "QRE", "{s}");
+    assert_eq!(s["emulator"], "RetroArch");
+    let sid = s["id"].as_str().unwrap().to_string();
+    let pid = s["processes"][0]["pid"].as_u64().unwrap();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+
+    // Guardar = estado en disco verificado + emulador cerrado (libera RAM y VRAM de verdad).
+    let saved = e.handle(Request::SessionSuspend { id: sid.clone() }).await.unwrap();
+    assert_eq!(saved["state"], "SAVED", "{saved}");
+    assert!(saved["checkpoint"]["sha256"].as_str().unwrap().len() == 64);
+    assert!(!Path::new(&format!("/proc/{pid}")).exists() || proc_state(pid) == 'Z', "RetroArch cerrado");
+
+    // Restaurar = nuevo proceso + carga confirmada por RetroArch.
+    let back = e.handle(Request::SessionResume { id: sid.clone() }).await.unwrap();
+    assert_eq!(back["state"], "RUNNING", "{back}");
+    let pid2 = back["processes"][0]["pid"].as_u64().unwrap();
+    assert_ne!(pid, pid2);
+    let ev = e.handle(Request::SessionEvents { id: sid.clone() }).await.unwrap();
+    assert!(ev.to_string().contains("confirmado por el emulador"));
+
+    // Guardar otra vez y dañar el archivo: la restauración se niega.
+    let saved = e.handle(Request::SessionSuspend { id: sid.clone() }).await.unwrap();
+    let path = saved["checkpoint"]["path"].as_str().unwrap().to_string();
+    let mut bytes = fs::read(&path).unwrap();
+    bytes[0] ^= 0xFF;
+    fs::write(&path, bytes).unwrap();
+    let err = e.handle(Request::SessionResume { id: sid.clone() }).await.unwrap_err();
+    assert_eq!(err.code, "CHECKPOINT_CORRUPT");
+    let s = session_of(&e, &id).await;
+    assert_eq!(s["failure"], "CORRUPT");
+    e.handle(Request::SessionDiscard { id: sid, confirm: true }).await.unwrap();
+    assert!(!Path::new(&path).exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn suspended_game_uses_no_cpu_and_is_closed_in_order() {
+    let t = tempfile::tempdir().unwrap();
+    let e = engine(&t.path().join("data"));
+    // Un «juego» que consume CPU sin parar.
+    let a = add_py_game(&e, t.path(), "busy", "while True: pass").await;
+    e.handle(Request::GameLaunch { id: a.clone() }).await.unwrap();
+    let s = wait_state(&e, &a, "RUNNING").await;
+    let pid = s["processes"][0]["pid"].as_u64().unwrap();
+    let id = s["id"].as_str().unwrap().to_string();
+    // Control: en marcha consume CPU.
+    let c0 = cpu_ticks(pid);
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(cpu_ticks(pid) > c0, "el proceso de prueba debe consumir CPU en marcha");
+
+    let v = e.handle(Request::SessionSuspend { id: id.clone() }).await.unwrap();
+    assert_eq!(v["state"], "SUSPENDED");
+    assert_eq!(v["lifecycle"], "SUSPENDED");
+    assert!(v["cpu_time_at_suspend_ms"].is_u64(), "CPU medida al suspender");
+    let c1 = cpu_ticks(pid);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(cpu_ticks(pid), c1, "suspendido no consume CPU");
+    let s = session_of(&e, &a).await;
+    assert_eq!(s["live"]["cpu_ms_while_suspended"], 0, "la vista lo mide: {}", s["live"]);
+    assert!(s["live"]["private_ws"].is_u64(), "working set privado medido (RssAnon)");
+    assert!(s["actions"].as_array().unwrap().iter().any(|x| x == "force_close"));
+
+    // Cerrar una sesión suspendida: se descongela, se pide el cierre y se espera a que termine.
+    let r = e.handle(Request::SessionClose { id: id.clone(), confirm: true }).await.unwrap();
+    assert_eq!(r["close_requested"], true);
+    // Ya no está congelado (si lo estuviera, SIGTERM quedaría pendiente para siempre).
+    assert_ne!(proc_state(pid), 'T');
+    let mut ended = false;
+    for _ in 0..40 {
+        e.watch_tick().await;
+        if session_of(&e, &a).await.is_null() {
+            ended = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(ended, "el juego atendió el cierre y la sesión terminó");
+    let ev = e.handle(Request::SessionEvents { id }).await.unwrap();
+    let states: Vec<&str> = ev.as_array().unwrap().iter().filter_map(|x| x["to_state"].as_str()).collect();
+    assert!(states.windows(2).any(|w| w == ["SUSPENDED", "CLOSING"]), "{states:?}");
+    assert_eq!(*states.last().unwrap(), "ENDED");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn game_that_ignores_close_is_reported_and_force_closed_only_on_confirmation() {
+    let t = tempfile::tempdir().unwrap();
+    let e = engine(&t.path().join("data"));
+    let a = add_py_game(
+        &e,
+        t.path(),
+        "stubborn",
+        "import signal, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nwhile True: time.sleep(1)",
+    )
+    .await;
+    e.handle(Request::GameLaunch { id: a.clone() }).await.unwrap();
+    let s = wait_state(&e, &a, "RUNNING").await;
+    let pid = s["processes"][0]["pid"].as_u64().unwrap();
+    let id = s["id"].as_str().unwrap().to_string();
+    tokio::time::sleep(Duration::from_millis(300)).await; // que el juego instale su manejador
+    e.handle(Request::SessionClose { id: id.clone(), confirm: true }).await.unwrap();
+    assert_eq!(session_of(&e, &a).await["state"], "CLOSING");
+    assert_eq!(session_of(&e, &a).await["lifecycle"], "CLOSING");
+    // No se cierra: tras el tiempo límite vuelve a «en marcha» con aviso; no se mata nada.
+    let s = wait_state(&e, &a, "RUNNING").await;
+    assert!(s["detail"].as_str().unwrap().contains("no se cerró"), "{}", s["detail"]);
+    assert_ne!(proc_state(pid), '?', "el proceso sigue vivo: NOVA no lo terminó por su cuenta");
+    assert!(s["actions"].as_array().unwrap().iter().any(|x| x == "force_close"));
+    // Forzar exige confirmación.
+    let err = e.handle(Request::SessionForceClose { id: id.clone(), confirm: false }).await.unwrap_err();
+    assert_eq!(err.code, "CONFIRM_FORCE_CLOSE");
+    assert_ne!(proc_state(pid), '?');
+    e.handle(Request::SessionForceClose { id: id.clone(), confirm: true }).await.unwrap();
+    assert!(session_of(&e, &a).await.is_null(), "sesión terminada tras el cierre forzado");
+    assert!(matches!(proc_state(pid), '?' | 'Z'), "proceso terminado");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn external_resume_is_detected_and_switching_never_duplicates_sessions() {
+    let t = tempfile::tempdir().unwrap();
+    let e = engine(&t.path().join("data"));
+    let a = add_game(&e, t.path(), "kappa").await;
+    let b = add_game(&e, t.path(), "lambda").await;
+    e.handle(Request::GameLaunch { id: a.clone() }).await.unwrap();
+    let s = wait_state(&e, &a, "RUNNING").await;
+    let pid_a = s["processes"][0]["pid"].as_u64().unwrap();
+    let id_a = s["id"].as_str().unwrap().to_string();
+    e.handle(Request::SessionSuspend { id: id_a.clone() }).await.unwrap();
+    assert_eq!(proc_state(pid_a), 'T');
+    // Otro programa lo reanuda: NOVA no debe seguir mostrándolo como suspendido.
+    unsafe {
+        libc::kill(pid_a as i32, libc::SIGCONT);
+    }
+    let s = wait_state(&e, &a, "RUNNING").await;
+    assert!(s["detail"].as_str().unwrap().contains("fuera de NOVA"));
+
+    // Alternar varias veces: una sola sesión por juego y los mismos procesos.
+    for i in 0..4 {
+        let target = if i % 2 == 0 { &b } else { &a };
+        e.handle(Request::SwitchTo { game_id: target.clone(), confirm_qr0: false }).await.unwrap();
+        wait_state(&e, target, "RUNNING").await;
+    }
+    let st = qr(&e).await;
+    let sessions = st["sessions"].as_array().unwrap();
+    assert_eq!(sessions.len(), 2, "{sessions:?}");
+    assert_eq!(sessions.iter().filter(|x| x["game_id"] == a.as_str()).count(), 1);
+    assert_eq!(session_of(&e, &a).await["processes"][0]["pid"].as_u64().unwrap(), pid_a, "mismo proceso, sin relanzar");
+    assert_eq!(st["native_suspended"], 1);
+    assert!(st["capacity"]["capacity"].is_string(), "capacidad informada: {}", st["capacity"]);
+    for s in sessions {
+        let pid = s["processes"][0]["pid"].as_u64().unwrap();
+        unsafe {
+            libc::kill(pid as i32, libc::SIGCONT);
+        }
+        kill(pid);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn agent_restart_while_closing_keeps_the_game_running() {
+    let t = tempfile::tempdir().unwrap();
+    let data = t.path().join("data");
+    let e = engine(&data);
+    let a = add_game(&e, t.path(), "mu").await;
+    e.handle(Request::GameLaunch { id: a.clone() }).await.unwrap();
+    let s = wait_state(&e, &a, "RUNNING").await;
+    let pid = s["processes"][0]["pid"].as_u64().unwrap();
+    let id = SessionId(s["id"].as_str().unwrap().to_string());
+    drop(e);
+    // El agente se cerró mientras esperaba un cierre que el juego no completó.
+    {
+        let db = Database::open(&data.join("nova.db")).unwrap();
+        let mut sess = db.sessions().find(&id).unwrap().unwrap();
+        sess.state = SessionState::Closing;
+        db.sessions().save(&sess, Some(SessionState::Running), None, now()).unwrap();
+    }
+    let e = engine(&data);
+    e.reconcile_sessions();
+    let s = session_of(&e, &a).await;
+    assert_eq!(s["state"], "RUNNING");
+    assert!(s["detail"].as_str().unwrap().contains("sigue abierto"));
+    kill(pid);
+    let s = wait_state(&e, &a, "RUNNING").await; // el vigilante aún no pasó
+    let _ = s;
+    for _ in 0..20 {
+        e.watch_tick().await;
+        if session_of(&e, &a).await.is_null() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("la sesión debía terminar al cerrarse el juego");
+}
+
+/// Espera a que la sesión del juego termine (sale de la lista de sesiones vivas).
+async fn wait_gone(e: &Arc<Engine>, game: &str) {
+    for _ in 0..60 {
+        let s = session_of(e, game).await;
+        if s.is_null() || s["state"] == "ENDED" {
+            return;
+        }
+        e.watch_tick().await;
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+    panic!("la sesión de {game} no terminó");
+}
+
+/// Clasificación de compatibilidad con procesos reales: ciclos completos, migración de los
+/// bloqueos heredados (un único fallo de una versión anterior), incompatibilidad confirmada y
+/// reevaluación que conserva el historial.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn compatibility_classification_end_to_end() {
+    use crate::qr_compat::{Attempt, History, Outcome};
+    let t = tempfile::tempdir().unwrap();
+    let e = engine(&t.path().join("data"));
+    let a = add_game(&e, t.path(), "kappa").await;
+    let ga = GameId(a.clone());
+
+    // 1. Bloqueo heredado de la versión anterior tras un único fallo → migrado, no bloquea.
+    e.with_db(|db| db.settings().set(&format!("qr.blocked.{a}"), "La suspensión no fue segura (el proceso auxiliar x.exe (#1) no quedó completamente suspendido (9/11 hilos)). NOVA la canceló…")).unwrap();
+    e.reconcile_sessions();
+    assert!(e.with_db(|db| db.settings().get(&format!("qr.blocked.{a}"))).unwrap().is_none());
+    let c = e.handle(Request::QrGameCompat { game_id: a.clone() }).await.unwrap();
+    assert_eq!(c["compat"]["status"], "PENDING_TESTS");
+    assert_eq!(c["attempts"][0]["outcome"], "LEGACY", "el bloqueo antiguo queda en el historial");
+
+    // 2. Tres ciclos reales suspender + reanudar → Compatible.
+    e.handle(Request::GameLaunch { id: a.clone() }).await.unwrap();
+    let s = wait_state(&e, &a, "RUNNING").await;
+    assert_eq!(s["tier"], "QR1");
+    let id = s["id"].as_str().unwrap().to_string();
+    let pid = s["processes"][0]["pid"].as_u64().unwrap();
+    for i in 0..3 {
+        e.handle(Request::SessionSuspend { id: id.clone() }).await.unwrap();
+        assert_eq!(proc_state(pid), 'T');
+        e.handle(Request::SessionResume { id: id.clone() }).await.unwrap();
+        assert_ne!(proc_state(pid), 'T');
+        let c = e.handle(Request::QrGameCompat { game_id: a.clone() }).await.unwrap();
+        let expect = if i < 2 { "PENDING_TESTS" } else { "COMPATIBLE" };
+        assert_eq!(c["compat"]["status"], expect, "ciclo {i}: {c}");
+    }
+    kill(pid);
+    wait_gone(&e, &a).await;
+
+    // 3. Misma firma 3 veces en 2 lanzamientos → incompatibilidad confirmada: se abre en QR-0.
+    let b = add_game(&e, t.path(), "lambda").await;
+    let gb = GameId(b.clone());
+    let mut h = History::default();
+    for (i, sess) in ["s1", "s1", "s2"].iter().enumerate() {
+        let mut x = Attempt::new(now() - 10 + i as i64, Some(sess.to_string()), Outcome::PartialSuspension, "crs-handler.exe no quedó suspendido");
+        x.process = Some("crs-handler.exe".into());
+        x.kind = Some("USER_CPU".into());
+        h.attempts.push(x);
+    }
+    e.with_db(|db| db.settings().set(&crate::qr_compat::setting_key(&b), &serde_json::to_string(&h).unwrap())).unwrap();
+    e.handle(Request::GameLaunch { id: b.clone() }).await.unwrap();
+    let s = wait_state(&e, &b, "RUNNING").await;
+    assert_eq!(s["tier"], "QR0");
+    assert!(s["detail"].as_str().unwrap().starts_with("Incompatibilidad confirmada"), "{}", s["detail"]);
+    let pid_b = s["processes"][0]["pid"].as_u64().unwrap();
+    kill(pid_b);
+    wait_gone(&e, &b).await;
+
+    // 4. Volver a evaluar: el siguiente lanzamiento vuelve a intentarlo; el historial se conserva.
+    e.handle(Request::QrResetGameCompat { game_id: b.clone() }).await.unwrap();
+    let c = e.handle(Request::QrGameCompat { game_id: b.clone() }).await.unwrap();
+    assert_eq!(c["compat"]["status"], "PENDING_TESTS");
+    assert_eq!(c["attempts"].as_array().unwrap().len(), 3);
+    e.handle(Request::GameLaunch { id: b.clone() }).await.unwrap();
+    let s = wait_state(&e, &b, "RUNNING").await;
+    assert_eq!(s["tier"], "QR1");
+    kill(s["processes"][0]["pid"].as_u64().unwrap());
+    let _ = (ga, gb);
+}

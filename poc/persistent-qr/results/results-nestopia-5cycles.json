@@ -1,0 +1,246 @@
+{
+  "cycles": [
+    {
+      "cycle": 0,
+      "running": {
+        "system": {
+          "mem_available": 7885148160,
+          "committed_as": 1152679936
+        },
+        "process": {
+          "rss": 178888704,
+          "rss_anon": 75378688,
+          "private_commit": 200093696,
+          "state": "S (sleeping)"
+        },
+        "cpu_percent": 135.0
+      },
+      "native_suspended": {
+        "system": {
+          "mem_available": 7884890112,
+          "committed_as": 1152679936
+        },
+        "process": {
+          "rss": 178892800,
+          "rss_anon": 75382784,
+          "private_commit": 200093696,
+          "state": "T (stopped)"
+        },
+        "cpu_percent": 0.0,
+        "resume_ms": 2.6
+      },
+      "save_ms": 150.5,
+      "state_bytes": 5088,
+      "counter_saved": 1488,
+      "terminate_ms": 200.4,
+      "process_gone": true,
+      "old_pid": 790,
+      "after_terminate": {
+        "system": {
+          "mem_available": 7964901376,
+          "committed_as": 937746432
+        },
+        "process": null,
+        "cpu_percent": 0.0
+      },
+      "restore_ms": 658.5,
+      "new_pid": 833,
+      "counter_after_restore": 1703,
+      "continues": true
+    },
+    {
+      "cycle": 1,
+      "running": {
+        "system": {
+          "mem_available": 7885025280,
+          "committed_as": 1153880064
+        },
+        "process": {
+          "rss": 178941952,
+          "rss_anon": 75407360,
+          "private_commit": 200228864,
+          "state": "S (sleeping)"
+        },
+        "cpu_percent": 139.0
+      },
+      "native_suspended": {
+        "system": {
+          "mem_available": 7885283328,
+          "committed_as": 1153880064
+        },
+        "process": {
+          "rss": 178941952,
+          "rss_anon": 75407360,
+          "private_commit": 200228864,
+          "state": "T (stopped)"
+        },
+        "cpu_percent": 0.0,
+        "resume_ms": 1.2
+      },
+      "save_ms": 151.8,
+      "state_bytes": 5088,
+      "counter_saved": 2407,
+      "terminate_ms": 200.4,
+      "process_gone": true,
+      "old_pid": 833,
+      "after_terminate": {
+        "system": {
+          "mem_available": 7965384704,
+          "committed_as": 937746432
+        },
+        "process": null,
+        "cpu_percent": 0.0
+      },
+      "restore_ms": 653.2,
+      "new_pid": 870,
+      "counter_after_restore": 2632,
+      "continues": true
+    },
+    {
+      "cycle": 2,
+      "running": {
+        "system": {
+          "mem_available": 7892144128,
+          "committed_as": 1153880064
+        },
+        "process": {
+          "rss": 178909184,
+          "rss_anon": 75329536,
+          "private_commit": 200228864,
+          "state": "S (sleeping)"
+        },
+        "cpu_percent": 142.0
+      },
+      "native_suspended": {
+        "system": {
+          "mem_available": 7892144128,
+          "committed_as": 1153880064
+        },
+        "process": {
+          "rss": 178909184,
+          "rss_anon": 75329536,
+          "private_commit": 200228864,
+          "state": "T (stopped)"
+        },
+        "cpu_percent": 0.0,
+        "resume_ms": 1.2
+      },
+      "save_ms": 150.4,
+      "state_bytes": 5088,
+      "counter_saved": 3350,
+      "terminate_ms": 200.4,
+      "process_gone": true,
+      "old_pid": 870,
+      "after_terminate": {
+        "system": {
+          "mem_available": 7965577216,
+          "committed_as": 937746432
+        },
+        "process": null,
+        "cpu_percent": 0.0
+      },
+      "restore_ms": 653.2,
+      "new_pid": 907,
+      "counter_after_restore": 3578,
+      "continues": true
+    },
+    {
+      "cycle": 3,
+      "running": {
+        "system": {
+          "mem_available": 7890276352,
+          "committed_as": 1153875968
+        },
+        "process": {
+          "rss": 179027968,
+          "rss_anon": 75325440,
+          "private_commit": 200224768,
+          "state": "R (running)"
+        },
+        "cpu_percent": 143.0
+      },
+      "native_suspended": {
+        "system": {
+          "mem_available": 7890046976,
+          "committed_as": 1153875968
+        },
+        "process": {
+          "rss": 179027968,
+          "rss_anon": 75325440,
+          "private_commit": 200224768,
+          "state": "T (stopped)"
+        },
+        "cpu_percent": 0.0,
+        "resume_ms": 0.6
+      },
+      "save_ms": 150.6,
+      "state_bytes": 5088,
+      "counter_saved": 4301,
+      "terminate_ms": 200.3,
+      "process_gone": true,
+      "old_pid": 907,
+      "after_terminate": {
+        "system": {
+          "mem_available": 7967887360,
+          "committed_as": 937746432
+        },
+        "process": null,
+        "cpu_percent": 0.0
+      },
+      "restore_ms": 659.1,
+      "new_pid": 945,
+      "counter_after_restore": 4524,
+      "continues": true
+    },
+    {
+      "cycle": 4,
+      "running": {
+        "system": {
+          "mem_available": 7892058112,
+          "committed_as": 1154043904
+        },
+        "process": {
+          "rss": 178745344,
+          "rss_anon": 75358208,
+          "private_commit": 200232960,
+          "state": "S (sleeping)"
+        },
+        "cpu_percent": 143.0
+      },
+      "native_suspended": {
+        "system": {
+          "mem_available": 7892058112,
+          "committed_as": 1154043904
+        },
+        "process": {
+          "rss": 178745344,
+          "rss_anon": 75358208,
+          "private_commit": 200232960,
+          "state": "T (stopped)"
+        },
+        "cpu_percent": 0.0,
+        "resume_ms": 0.5
+      },
+      "save_ms": 150.4,
+      "state_bytes": 5088,
+      "counter_saved": 5240,
+      "terminate_ms": 200.3,
+      "process_gone": true,
+      "old_pid": 945,
+      "after_terminate": {
+        "system": {
+          "mem_available": 7971540992,
+          "committed_as": 937906176
+        },
+        "process": null,
+        "cpu_percent": 0.0
+      },
+      "restore_ms": 653.0,
+      "new_pid": 982,
+      "counter_after_restore": 5470,
+      "continues": true
+    }
+  ],
+  "errors": [],
+  "control_fresh_boot_counter": 325
+}

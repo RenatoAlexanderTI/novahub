@@ -1,0 +1,240 @@
+/*
+ * NOVA — planetario.
+ * Escena: sala a oscuras por la noche, una pantalla grande (monitor o TV a 2–3 m), mando en la
+ * mano. La cúpula es cielo profundo; el juego elegido se proyecta sobre ella; lo enfocado se
+ * enciende como una estrella nueva. Color de marca: emisión H-alfa (rosa nova). La acción
+ * principal y el anillo de foco son luz de estrella (blanco cálido).
+ */
+:root {
+  /* Cielo (suelos) */
+  --sky-0: #04060d;
+  --sky-1: #080c19;
+  --sky-2: #0e1428;
+  --sky-3: #161e3a;
+  --sky-4: #202a4d;
+
+  /* Bordes: luz de estrella muy tenue */
+  --edge: rgba(214, 224, 255, 0.09);
+  --edge-strong: rgba(214, 224, 255, 0.18);
+  --graticule: rgba(188, 204, 255, 0.11);
+
+  /* Texto (tintado del cielo, nunca gris neutro) */
+  --text: #eef0fb;
+  --text-2: #b2b8d6;
+  --text-3: #8b92b6;
+
+  /* Luz */
+  --starlight: #fff1d6;
+  --starlight-ink: #17120a;
+  --nova: #ff5a7e; /* emisión H-alfa: color propio de NOVA */
+  --nova-ink: #23050d;
+  --nova-soft: rgba(255, 90, 126, 0.16);
+
+  /* Estados */
+  --ok: #4fe0c3; /* emisión OIII */
+  --warn: #ffb547; /* lámpara de sodio */
+  --bad: #ff6b57;
+  --bad-soft: rgba(255, 107, 87, 0.14);
+  --info: #9cc8ff;
+
+  /* Tipografía: Archivo en su anchura máxima para los títulos (rótulos de atlas estelar),
+     Geist para leer. */
+  --font-ui: "Geist Variable", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Archivo Variable", "Geist Variable", sans-serif;
+  --font-mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
+  --wide: 125; /* eje wdth de Archivo */
+
+  /* Escala tipográfica (legible a distancia) */
+  --fs-hero: clamp(3.25rem, 2rem + 4.6vw, 6rem);
+  --fs-title: clamp(2rem, 1.4rem + 1.8vw, 3rem);
+  --fs-section: 0.8125rem;
+  --fs-body: 1rem;
+  --fs-meta: 0.875rem;
+
+  /* Ritmo */
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --gutter: clamp(28px, 4.2vw, 88px);
+  --pad-page: var(--gutter);
+  --row-gap: clamp(28px, 3vh, 44px);
+  --tile-w: clamp(150px, 10.5vw, 220px);
+
+  /* Movimiento: salida exponencial, nada rebota */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --t-fast: 140ms;
+  --t-med: 260ms;
+  --t-slow: 520ms;
+  --t-dome: 700ms;
+
+  --shadow-lift: 0 18px 40px -16px rgba(0, 0, 0, 0.75), 0 4px 10px -4px rgba(0, 0, 0, 0.5);
+  --shadow-pop: 0 30px 80px -24px rgba(0, 0, 0, 0.85);
+
+  /* Acento elegido (Ajustes → Apariencia). Por defecto, la nova. */
+  --accent: var(--nova);
+  --accent-ink: var(--nova-ink);
+  --accent-soft: var(--nova-soft);
+
+  /* Nombres anteriores (diálogos, formularios, Switcher): apuntan al mundo nuevo. */
+  --ground: var(--sky-1);
+  --ground-deep: var(--sky-0);
+  --rail: rgba(6, 9, 19, 0.82);
+  --surface: var(--sky-2);
+  --surface-2: var(--sky-3);
+  --surface-3: var(--sky-4);
+  --line: var(--edge);
+  --line-strong: var(--edge-strong);
+  --amber: var(--accent);
+  --amber-hi: color-mix(in oklab, var(--accent) 70%, white);
+  --amber-ink: var(--accent-ink);
+  --amber-soft: var(--accent-soft);
+}
+
+/* =====================================================================================
+ * Sistema de diseño 3.0 — escala de consola.
+ *
+ * Una consola se mira desde el sofá: lo que importa es la altura de la pantalla, no su anchura.
+ * `--u` es un píxel de diseño a 1080 líneas: 1 px a 1080p, 1,33 a 1440p, 2 a 2160p (4K). Todos los
+ * tamaños de componentes, textos y separaciones nuevos se escriben en `--u`, así la interfaz se ve
+ * igual de grande en un monitor de escritorio y en una tele 4K; en ultrapanorámicas la anchura
+ * extra se convierte en más columnas, no en elementos estirados.
+ * ===================================================================================== */
+:root {
+  --u: clamp(0.82px, calc(100vh / 1080), 2px);
+
+  /* Tipografía */
+  --t-display: calc(76 * var(--u)); /* título de juego en el héroe */
+  --t-h1: calc(44 * var(--u)); /* título de página */
+  --t-h2: calc(26 * var(--u)); /* título de panel */
+  --t-h3: calc(18 * var(--u)); /* fila, grupo */
+  --t-body: calc(16 * var(--u));
+  --t-small: calc(14 * var(--u));
+  --t-micro: calc(12.5 * var(--u)); /* chips, glifos: nunca menos */
+  --t-value: calc(30 * var(--u)); /* cifra principal de una métrica */
+  --track-caps: 0.16em; /* versalitas de catálogo */
+
+  /* Espaciado (múltiplos de 4 u) */
+  --s-1: calc(4 * var(--u));
+  --s-2: calc(8 * var(--u));
+  --s-3: calc(12 * var(--u));
+  --s-4: calc(16 * var(--u));
+  --s-5: calc(24 * var(--u));
+  --s-6: calc(32 * var(--u));
+  --s-7: calc(48 * var(--u));
+  --s-8: calc(64 * var(--u));
+  --page-x: max(calc(56 * var(--u)), 4.2vw);
+  --page-top: calc(96 * var(--u));
+
+  /* Radios y bordes */
+  --radius-xs: calc(6 * var(--u));
+  --radius-sm: calc(10 * var(--u));
+  --radius-md: calc(14 * var(--u));
+  --radius-lg: calc(20 * var(--u));
+  --radius-pill: 999px;
+  --hairline: 1px solid var(--edge);
+  --hairline-strong: 1px solid var(--edge-strong);
+
+  /* Superficies: paneles de cielo translúcido con filete (nunca vidrio esmerilado apilado) */
+  --pane: rgba(10, 15, 32, 0.72);
+  --pane-2: rgba(16, 23, 46, 0.8);
+  --pane-hover: rgba(214, 224, 255, 0.06);
+  --pane-selected: rgba(255, 241, 214, 0.1);
+
+  /* Elevación: solo lo que se puede coger proyecta sombra */
+  --elev-1: 0 calc(10 * var(--u)) calc(24 * var(--u)) calc(-12 * var(--u)) rgba(0, 0, 0, 0.6);
+  --elev-2: var(--shadow-lift);
+  --elev-focus: 0 calc(30 * var(--u)) calc(60 * var(--u)) calc(-20 * var(--u)) rgba(0, 0, 0, 0.9);
+  --elev-pop: var(--shadow-pop);
+
+  /* Foco (lo dibuja únicamente nav/FocusRing; ver styles/focus.css) */
+  --focus-color: var(--starlight);
+  --focus-width: max(2px, calc(2.5 * var(--u)));
+  --focus-offset: calc(5 * var(--u));
+  --focus-separator: rgba(4, 6, 13, 0.85); /* contorno interior: separa el anillo del arte claro */
+  --focus-glow: 0 calc(8 * var(--u)) calc(26 * var(--u)) calc(-6 * var(--u)) rgba(255, 241, 214, 0.38);
+  --focus-scale-card: 1.045;
+  --focus-lift-card: calc(-6 * var(--u));
+  --focus-lift-button: calc(-2 * var(--u));
+
+  /* Movimiento */
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --t-focus: 180ms; /* asentamiento del anillo y elevación */
+  --t-press: 110ms;
+  --t-swap: 320ms; /* cruce del héroe, cambio de panel */
+
+  /* Tamaños de componentes */
+  --control-h: calc(48 * var(--u)); /* botón estándar: objetivo cómodo con mando y ratón */
+  --control-h-sm: calc(38 * var(--u));
+  --control-h-lg: calc(56 * var(--u));
+  --control-h-xl: calc(64 * var(--u));
+  --toggle-w: calc(58 * var(--u));
+  --toggle-h: calc(32 * var(--u));
+  --card-w: calc(232 * var(--u)); /* portada 2:3 de Biblioteca y filas */
+  --card-w-wide: calc(420 * var(--u)); /* tarjeta 16:9 de Quick Resume */
+  --card-gap: calc(24 * var(--u));
+  --rail-w: calc(300 * var(--u)); /* índice lateral de Biblioteca y Ajustes */
+}
+
+:root[data-density="compact"] {
+  --card-w: calc(188 * var(--u));
+  --card-w-wide: calc(352 * var(--u));
+  --card-gap: calc(18 * var(--u));
+}
+
+:root[data-motion="reduced"],
+:root[data-motion="off"] {
+  --t-focus: 0ms;
+  --t-press: 0ms;
+  --t-swap: 0ms;
+  --focus-scale-card: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full-forced"]) {
+    --t-focus: 0ms;
+    --t-swap: 0ms;
+    --focus-scale-card: 1;
+  }
+}
+
+:root[data-accent="starlight"] {
+  --accent: #9cc8ff;
+  --accent-ink: #06101f;
+  --accent-soft: rgba(156, 200, 255, 0.16);
+}
+:root[data-accent="oiii"] {
+  --accent: #4fe0c3;
+  --accent-ink: #031a15;
+  --accent-soft: rgba(79, 224, 195, 0.15);
+}
+:root[data-accent="sodium"] {
+  --accent: #ffb547;
+  --accent-ink: #1d1406;
+  --accent-soft: rgba(255, 181, 71, 0.15);
+}
+
+:root[data-density="compact"] {
+  --tile-w: clamp(124px, 8.4vw, 176px);
+  --row-gap: clamp(20px, 2.2vh, 32px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full-forced"]) {
+    --t-fast: 0ms;
+    --t-med: 0ms;
+    --t-slow: 0ms;
+    --t-dome: 0ms;
+  }
+}
+:root[data-motion="reduced"],
+:root[data-motion="off"] {
+  --t-fast: 0ms;
+  --t-med: 0ms;
+  --t-slow: 0ms;
+  --t-dome: 0ms;
+}
+:root[data-motion="off"] *,
+:root[data-motion="off"] *::before,
+:root[data-motion="off"] *::after {
+  animation: none !important;
+  transition: none !important;
+}

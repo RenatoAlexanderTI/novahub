@@ -1,0 +1,14 @@
+[package]
+name = "nova-memory"
+description = "Métricas medidas del sistema: RAM, memoria comprometida y espacio en disco."
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[lints]
+workspace = true

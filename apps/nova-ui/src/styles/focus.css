@@ -1,0 +1,220 @@
+/* =====================================================================================
+ * Foco e interacción — el único archivo de NOVA que define cómo se ve el foco.
+ *
+ * El anillo lo dibuja una sola capa (`nav/FocusRing`). Aquí se decide:
+ *   1. el anillo (luz de estrella, separación del arte, halo con desplazamiento, destello);
+ *   2. su separación según el tipo de elemento (`data-nav-kind`);
+ *   3. lo que hace el propio elemento al enfocarse (elevación y escala, nunca layout);
+ *   4. los demás estados de interacción comunes: hover (solo ratón), pulsado, deshabilitado y
+ *      cargando. El estado «seleccionado» es propio de cada componente (components.css).
+ * ===================================================================================== */
+
+@property --ring-off {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 5px;
+}
+
+/* ───────────────────────── 1. El anillo ───────────────────────── */
+
+.focus-ring {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--t-fast) var(--ease-out);
+  --ring-off: var(--focus-offset);
+}
+.focus-ring[data-on="true"] {
+  opacity: 1;
+}
+
+.focus-ring__frame {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: calc(var(--w, 0) * 1px + 2 * var(--ring-off));
+  height: calc(var(--h, 0) * 1px + 2 * var(--ring-off));
+  transform: translate3d(calc(var(--x, 0) * 1px - var(--ring-off)), calc(var(--y, 0) * 1px - var(--ring-off)), 0);
+  will-change: transform;
+}
+
+.focus-ring__box {
+  position: absolute;
+  inset: 0;
+  border-radius: calc(var(--r, 0) * 1px + var(--ring-off));
+  border: var(--focus-width) solid var(--focus-color);
+  /* Filete oscuro dentro y fuera: el anillo se lee igual sobre arte claro y sobre el cielo. */
+  box-shadow:
+    inset 0 0 0 1px var(--focus-separator),
+    0 0 0 1px var(--focus-separator),
+    var(--focus-glow);
+}
+
+/* El destello de NOVA: estrella de cuatro puntas en la esquina de las portadas. */
+.focus-ring__flare {
+  position: absolute;
+  top: calc(-12 * var(--u));
+  right: calc(-12 * var(--u));
+  width: calc(24 * var(--u));
+  height: calc(24 * var(--u));
+  fill: var(--nova);
+  filter: drop-shadow(0 calc(2 * var(--u)) calc(6 * var(--u)) rgba(255, 90, 126, 0.55));
+  opacity: 0;
+  transform: scale(0.4) rotate(-20deg);
+  transition:
+    opacity var(--t-focus) var(--ease-out),
+    transform var(--t-focus) var(--ease-out);
+}
+.focus-ring[data-kind="card"] .focus-ring__flare {
+  opacity: 1;
+  transform: none;
+}
+
+/* Etiqueta de los botones de solo icono: el mando no tiene «hover» para descubrirla. */
+.focus-ring__tip {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 8 * var(--u));
+  transform: translateX(-50%);
+  padding: calc(5 * var(--u)) calc(10 * var(--u));
+  border-radius: var(--radius-xs);
+  background: var(--starlight);
+  color: var(--starlight-ink);
+  font-size: var(--t-micro);
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: var(--elev-1);
+  opacity: 0;
+  transition: opacity var(--t-fast) var(--ease-out) 300ms;
+}
+.focus-ring[data-tip="true"] .focus-ring__tip {
+  opacity: 1;
+}
+
+/* Con ratón: el anillo solo marca la portada seleccionada, tenue y sin halo ni destello. */
+:root[data-input="mouse"] .focus-ring[data-on="true"] {
+  opacity: 0;
+}
+:root[data-input="mouse"] .focus-ring[data-on="true"][data-kind="card"] {
+  opacity: 0.5;
+}
+:root[data-input="mouse"] .focus-ring__box {
+  box-shadow: none;
+}
+:root[data-input="mouse"] .focus-ring__flare,
+:root[data-input="mouse"] .focus-ring__tip {
+  display: none;
+}
+
+/* ───────────────────────── 2. Separación por tipo ───────────────────────── */
+
+.focus-ring[data-kind="card"] {
+  --ring-off: calc(6 * var(--u));
+}
+.focus-ring[data-kind="button"],
+.focus-ring[data-kind="control"] {
+  --ring-off: calc(4 * var(--u));
+}
+.focus-ring[data-kind="tab"],
+.focus-ring[data-kind="field"] {
+  --ring-off: calc(3 * var(--u));
+}
+.focus-ring[data-kind="item"] {
+  --ring-off: calc(2 * var(--u));
+}
+
+/* ───────────────────────── 3. El elemento enfocado ───────────────────────── */
+
+[data-nav] {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Portadas: el arte se eleva y crece un poco; el texto se aclara. Sin cambiar el layout. */
+[data-nav-kind="card"] .gcard__art,
+[data-nav-kind="card"] .sw-card__art {
+  transition:
+    transform var(--t-focus) var(--ease-out),
+    box-shadow var(--t-focus) var(--ease-out);
+}
+:root:not([data-input="mouse"]) [data-nav-kind="card"]:focus .gcard__art,
+:root:not([data-input="mouse"]) [data-nav-kind="card"]:focus .sw-card__art,
+:root[data-input="mouse"] [data-nav-kind="card"]:hover .gcard__art {
+  transform: translateY(var(--focus-lift-card)) scale(var(--focus-scale-card));
+  box-shadow: var(--elev-focus);
+}
+[data-nav-kind="card"]:focus .gcard__name {
+  color: var(--text);
+}
+[data-nav-kind="card"]:focus .gcard__body {
+  transform: translateY(calc(var(--focus-lift-card) * 0.5));
+}
+.gcard__body {
+  transition: transform var(--t-focus) var(--ease-out);
+}
+
+/* Botones: se elevan un paso. */
+[data-nav-kind="button"] {
+  transition:
+    transform var(--t-focus) var(--ease-out),
+    background-color var(--t-fast) var(--ease-out),
+    border-color var(--t-fast) var(--ease-out),
+    color var(--t-fast) var(--ease-out);
+}
+:root:not([data-input="mouse"]) [data-nav-kind="button"]:focus {
+  transform: translateY(var(--focus-lift-button));
+}
+
+/* Pestañas, entradas de lista y controles: el anillo basta; el texto se aclara. */
+[data-nav-kind="tab"]:focus,
+[data-nav-kind="item"]:focus {
+  color: var(--text);
+}
+:root:not([data-input="mouse"]) [data-nav-kind="item"]:focus {
+  background-color: var(--pane-hover);
+}
+
+/* ───────────────────────── 4. Hover, pulsado, deshabilitado, cargando ───────────────────────── */
+
+:root[data-input="mouse"] [data-nav-kind="item"]:hover:not(:disabled),
+:root[data-input="mouse"] [data-nav-kind="tab"]:hover:not(:disabled) {
+  background-color: var(--pane-hover);
+  color: var(--text);
+}
+
+[data-nav].is-pressed,
+[data-nav]:active:not(:disabled) {
+  transform: scale(0.97);
+  transition-duration: var(--t-press);
+}
+[data-nav-kind="card"].is-pressed,
+[data-nav-kind="card"]:active {
+  transform: none;
+}
+[data-nav-kind="card"].is-pressed .gcard__art,
+[data-nav-kind="card"]:active .gcard__art {
+  transform: scale(0.97);
+  transition-duration: var(--t-press);
+}
+
+[data-nav]:disabled,
+[data-nav][aria-disabled="true"] {
+  opacity: 0.42;
+  cursor: default;
+}
+
+[aria-busy="true"] {
+  animation: nova-busy 1.4s var(--ease-in-out) infinite;
+}
+@keyframes nova-busy {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full-forced"]) [aria-busy="true"] {
+    animation: none;
+  }
+}

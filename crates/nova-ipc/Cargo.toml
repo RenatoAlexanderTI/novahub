@@ -1,0 +1,17 @@
+[package]
+name = "nova-ipc"
+description = "Protocolo versionado y transporte local entre NOVA Agent y sus clientes."
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+nova-core.workspace = true
+nova-providers.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+interprocess.workspace = true
+
+[lints]
+workspace = true

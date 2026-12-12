@@ -1,0 +1,21 @@
+[package]
+name = "nova-restore"
+description = "Quick Resume: compatibilidad, plataforma de procesos (Windows/Linux), suspensión transaccional y adaptadores de emuladores."
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+nova-core.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+sha2 = "0.10"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

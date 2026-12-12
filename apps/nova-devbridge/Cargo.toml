@@ -1,0 +1,18 @@
+[package]
+name = "nova-devbridge"
+description = "SOLO DESARROLLO: puente HTTP en 127.0.0.1 hacia NOVA Agent para probar la UI en un navegador. No se distribuye."
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+nova-ipc.workspace = true
+nova-core.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["fs", "net"] }
+axum = "0.8"
+futures.workspace = true
+tokio-stream = "0.1"
+
+[lints]
+workspace = true

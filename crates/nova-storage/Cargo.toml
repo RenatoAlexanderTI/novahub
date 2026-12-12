@@ -1,0 +1,15 @@
+[package]
+name = "nova-storage"
+description = "Carpetas de datos de NOVA y gestión de archivos (portadas, checkpoints QR-E)."
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+dirs.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

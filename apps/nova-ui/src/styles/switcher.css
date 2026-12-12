@@ -1,0 +1,570 @@
+/*
+ * NOVA Switcher — capa sobre el juego.
+ * Mismo mundo que la app (grafito, una luz ámbar) pero más oscuro: el juego sigue debajo, así
+ * que la luz la pone el juego enfocado (tinte por tono del nombre, "la luz sigue al foco").
+ * Movimiento: solo opacidad y transform; nada rebota; se respeta reducir movimiento.
+ */
+
+html.is-switcher,
+html.is-switcher body,
+html.is-switcher #root {
+  background: transparent;
+}
+
+.sw--closed {
+  display: none;
+}
+
+.sw {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  color: var(--text);
+  --pad: clamp(32px, 4.2vw, 88px);
+  animation: sw-in 180ms var(--ease-out) both;
+}
+
+@keyframes sw-in {
+  from { opacity: 0; }
+}
+
+.sw__scrim {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background:
+    radial-gradient(90% 70% at 18% 30%, hsl(var(--h) 46% 28% / 0.42), transparent 62%),
+    linear-gradient(180deg, rgba(9, 12, 18, 0.82), rgba(7, 9, 14, 0.92));
+  backdrop-filter: blur(22px) saturate(1.08);
+  transition: background var(--t-slow) var(--ease-out);
+}
+
+/* ── barra superior ─────────────────────────────────────── */
+
+.sw__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 26px var(--pad) 0;
+}
+
+.sw__brand {
+  font-family: var(--font-display);
+  font-stretch: 125%;
+  font-weight: 800;
+  font-size: 15px;
+  letter-spacing: 0.32em;
+  color: var(--starlight);
+}
+
+.sw__mem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.sw__mem-sub {
+  color: var(--text-3);
+}
+
+.sw__pressure,
+.sw__capacity,
+.sw__slots {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  font-size: 12px;
+}
+
+.sw__pressure--high { color: var(--amber-hi); border-color: rgba(255, 178, 63, 0.4); }
+.sw__pressure--critical { color: var(--bad); border-color: rgba(255, 123, 107, 0.45); }
+.sw__capacity--tight { color: var(--amber-hi); border-color: rgba(255, 178, 63, 0.4); }
+.sw__capacity--insufficient { color: var(--bad); border-color: rgba(255, 123, 107, 0.45); }
+.sw__capacity--unknown { color: var(--text-3); }
+
+/* ── cuerpo ─────────────────────────────────────────────── */
+
+.sw__body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: clamp(14px, 2.6vh, 30px);
+  padding: 12px var(--pad) 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.sw__alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  max-width: 760px;
+  padding: 10px 14px;
+  border-radius: var(--r-md);
+  background: var(--bad-soft);
+  color: #ffd3cc;
+  font-size: 14px;
+}
+
+.sw__alert svg { flex: none; margin-top: 2px; color: var(--bad); }
+
+.sw-row__title {
+  margin: 0 0 calc(22 * var(--u));
+  font-family: var(--font-display);
+  font-stretch: 112%;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sw-row__count {
+  color: var(--text-2);
+  letter-spacing: 0;
+}
+
+.sw-row__empty {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 14px;
+}
+
+.sw-strip {
+  display: flex;
+  gap: 16px;
+  padding: 8px 4px 12px;
+  margin: -8px -4px -12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.sw-strip::-webkit-scrollbar { display: none; }
+
+/* ── tarjetas ───────────────────────────────────────────── */
+
+.sw-card {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  outline: none;
+  animation: sw-card-in 360ms var(--ease-out) both;
+  animation-delay: calc(min(var(--i, 0), 14) * 22ms + 40ms);
+}
+
+@keyframes sw-card-in {
+  from { opacity: 0; transform: translateY(10px); }
+}
+
+.sw-card__art {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  border-radius: var(--r-md);
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--line);
+  transition:
+    transform var(--t-med) var(--ease-out),
+    box-shadow var(--t-med) var(--ease-out),
+    filter var(--t-med) var(--ease-out);
+}
+
+/* Tamaños por altura de pantalla: las tres filas caben siempre sin desplazar. */
+.sw { --h-now: clamp(140px, 21vh, 260px); --h-qr: clamp(132px, 20vh, 250px); --h-lib: clamp(100px, 15vh, 190px); }
+.sw-card--now .sw-card__art { height: var(--h-now); aspect-ratio: 16 / 9; }
+.sw-card--qr .sw-card__art { height: var(--h-qr); aspect-ratio: 2 / 3; }
+.sw-card--lib .sw-card__art { height: var(--h-lib); aspect-ratio: 2 / 3; }
+.sw-card .cover__title { font-size: 13px; font-stretch: 108%; overflow-wrap: normal; hyphens: manual; }
+.sw-card .cover--type { padding: 12px; }
+
+.sw-card--now .cover__title { font-size: 22px; }
+
+.sw-card__orphan {
+  display: flex;
+  align-items: flex-end;
+  height: 100%;
+  padding: 12px;
+  font-family: var(--font-display);
+  font-weight: 700;
+  color: var(--text-2);
+  background: repeating-linear-gradient(135deg, var(--surface), var(--surface) 8px, var(--surface-2) 8px, var(--surface-2) 16px);
+}
+
+.sw-card__name {
+  max-width: 100%;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: color var(--t-fast) var(--ease-out);
+}
+
+.sw-card--qr .sw-card__name { width: calc(var(--h-qr) * 2 / 3); }
+.sw-card--lib .sw-card__name { width: calc(var(--h-lib) * 2 / 3); }
+.sw-card--now .sw-card__name { display: none; }
+
+.sw-card__meta {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  z-index: 1;
+}
+
+/* Foco: el mismo anillo de luz de estrella que en NOVA, elevación y escala sutil. */
+.sw-card__art {
+  outline: 2px solid transparent;
+  outline-offset: 4px;
+}
+
+.sw-card[aria-disabled] .sw-card__art { filter: saturate(0.5) brightness(0.75); }
+
+.sw-card--more .sw-card__art,
+.sw-card--more {
+  align-items: center;
+  justify-content: center;
+}
+
+.sw-card--more {
+  height: var(--h-lib);
+  aspect-ratio: 2 / 3;
+  flex-direction: column;
+  gap: 10px;
+  border-radius: var(--r-md);
+  border: 1px dashed var(--line-strong);
+  color: var(--text-3);
+  font-size: 12px;
+  text-align: center;
+  padding: 10px;
+  transition: color var(--t-fast), border-color var(--t-fast), transform var(--t-med) var(--ease-out);
+}
+
+/* ── fila "Ahora" ───────────────────────────────────────── */
+
+.sw-now {
+  display: flex;
+  align-items: flex-end;
+  gap: 28px;
+}
+
+.sw-now__name {
+  margin: 0;
+  font-family: var(--font-display);
+  font-stretch: 112%;
+  font-weight: 800;
+  font-size: clamp(26px, 2.6vw, 40px);
+  line-height: 1.05;
+  max-width: 18ch;
+}
+
+.sw-now__line {
+  margin: 8px 0 0;
+  color: var(--text-2);
+  font-size: 14px;
+}
+
+.sw-now__detail {
+  margin: 10px 0 0;
+  max-width: 52ch;
+  color: var(--text-3);
+  font-size: 13px;
+}
+
+/* ── detalle del foco ───────────────────────────────────── */
+
+.sw-detail {
+  min-height: 3.4em;
+  padding: 14px var(--pad) 0;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.sw-detail > * { max-width: 900px; }
+
+.sw-detail p { margin: 0 0 4px; }
+
+.sw-detail__tier {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text);
+}
+
+.sw-detail__tier svg { color: var(--amber); }
+.sw-detail__facts { font-variant-numeric: tabular-nums; }
+.sw-detail__note { color: var(--text-3); }
+
+/* ── leyenda ────────────────────────────────────────────── */
+
+.sw__legend {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  padding: 14px var(--pad) 24px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.sw__legend-mode { color: var(--text-3); display: inline-flex; }
+
+/* Glifos de la leyenda: el componente común (PadHint) los alinea; aquí solo el tono por botón. */
+.sw__legend .glyph[data-b="a"] { color: #7ee0a0; }
+.sw__legend .glyph[data-b="b"] { color: #ff9a8b; }
+.sw__legend .glyph[data-b="y"] { color: #ffd76b; }
+
+.only-pad { display: none !important; }
+:root[data-input="pad"] .only-pad { display: inline-flex !important; }
+:root[data-input="pad"] .only-kbd { display: none !important; }
+
+.sw__open-main {
+  margin-left: auto;
+  padding: 6px 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.sw__open-main:hover {
+  color: var(--text);
+  border-color: var(--amber);
+  outline: none;
+}
+
+/* ── estado ocupado y confirmación ──────────────────────── */
+
+.sw__busy {
+  position: fixed;
+  left: 50%;
+  bottom: 84px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: rgba(20, 26, 38, 0.96);
+  box-shadow: var(--shadow-pop), 0 0 0 1px var(--line-strong);
+  font-size: 14px;
+  animation: sw-in 160ms var(--ease-out) both;
+}
+
+.sw__busy svg { color: var(--amber); }
+
+.sw-confirm {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(5, 7, 11, 0.55);
+  animation: sw-in 140ms var(--ease-out) both;
+}
+
+.sw-confirm__panel {
+  width: min(520px, calc(100vw - 48px));
+  padding: 26px 28px 22px;
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop), 0 0 0 1px var(--line-strong);
+  animation: sw-card-in 220ms var(--ease-out) both;
+}
+
+.sw-confirm__title {
+  margin: 0 0 10px;
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.sw-confirm__body {
+  margin: 0 0 22px;
+  color: var(--text-2);
+  font-size: 14px;
+}
+
+.sw-confirm__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sw,
+  .sw-card,
+  .sw__busy,
+  .sw-confirm,
+  .sw-confirm__panel {
+    animation: none;
+  }
+  
+}
+
+@media (max-height: 760px) {
+  .sw-card--now .sw-card__art { width: clamp(280px, 24vw, 400px); }
+  .sw__body { gap: 14px; }
+}
+
+/* ── Console Experience 2.0: fondo del juego actual, apertura, salida y cambio de juego ─── */
+
+/* El arte del juego en curso detrás del Switcher: se abre «sobre» el juego, aunque un juego a
+   pantalla completa se haya minimizado al perder el foco. */
+.sw__backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  overflow: hidden;
+}
+.sw__backdrop img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(6px) saturate(1.1) brightness(0.55);
+  transform: scale(1.06);
+  animation: sw-backdrop-in 520ms var(--ease-out) both;
+}
+@keyframes sw-backdrop-in {
+  from {
+    opacity: 0;
+    transform: scale(1.12);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+.sw:has(.sw__backdrop) .sw__scrim {
+  background:
+    linear-gradient(180deg, rgba(4, 6, 13, 0.55), rgba(4, 6, 13, 0.88)),
+    radial-gradient(90% 70% at 18% 30%, hsl(var(--h) 46% 28% / 0.3), transparent 62%);
+  backdrop-filter: none;
+}
+/* Paneles: entran desde abajo con un leve escalonado. */
+.sw__top,
+.sw__body,
+.sw__legend {
+  animation: sw-panel-in 320ms var(--ease-out) both;
+}
+.sw__body {
+  animation-delay: 40ms;
+}
+.sw__legend {
+  animation-delay: 80ms;
+}
+@keyframes sw-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+/* Salida (B / Esc): breve, sin retrasar nada real. */
+.sw--closing {
+  animation: sw-out 170ms var(--ease-out) both;
+}
+@keyframes sw-out {
+  to {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+}
+/* Cambio de juego: el resto del Switcher se retira y queda la portada elegida. */
+.sw--switching .sw__top,
+.sw--switching .sw__body,
+.sw--switching .sw__legend,
+.sw--switching .sw-detail-slot {
+  opacity: 0;
+  transform: scale(0.98);
+  transition:
+    opacity 200ms var(--ease-out),
+    transform 260ms var(--ease-out);
+}
+.sw-launch {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.sw-launch__hero {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  animation: gt-push 1200ms var(--ease-out) both;
+}
+.sw-launch__shade {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(70% 70% at 50% 45%, rgba(4, 6, 13, 0.35), rgba(4, 6, 13, 0.85));
+  animation: gt-fade 300ms var(--ease-out) both;
+}
+.sw-launch__stage {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+}
+.sw-launch__card {
+  width: clamp(170px, 13vw, 250px);
+  aspect-ratio: 2 / 3;
+  object-fit: cover;
+  border-radius: var(--r-md);
+  outline: 2px solid var(--starlight);
+  outline-offset: 4px;
+  box-shadow: 0 30px 70px -24px rgba(0, 0, 0, 0.9);
+  transform-origin: top left;
+}
+.sw-launch__name {
+  font-family: var(--font-display);
+  font-variation-settings: "wdth" var(--wide);
+  font-weight: 800;
+  font-size: clamp(1.8rem, 1.2rem + 2vw, 3.2rem);
+  line-height: 1;
+  text-transform: uppercase;
+  text-align: center;
+  animation: gt-rise 480ms 80ms var(--ease-out) both;
+}
+.sw-launch__verb {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-display);
+  font-variation-settings: "wdth" 118;
+  font-weight: 650;
+  font-size: 13.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--starlight);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sw__backdrop img,
+  .sw__top,
+  .sw__body,
+  .sw__legend,
+  .sw-launch__hero,
+  .sw-launch__name {
+    animation-name: gt-fade;
+  }
+  .sw--closing {
+    animation-name: none;
+  }
+}

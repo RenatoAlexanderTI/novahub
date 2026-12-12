@@ -1,0 +1,22 @@
+{
+  "format_version": 1,
+  "session_id": "poc-retroarch",
+  "checkpoint": 4,
+  "emulator": "RetroArch",
+  "emulator_version": "1.18.0",
+  "core": "nestopia_libretro.so",
+  "game": "counter.nes",
+  "game_sha256": "786a0c6aad8e010ac3a99212e5175393d6c909bbd5756390ecbe1f276deddcd0",
+  "executable": "/usr/bin/retroarch",
+  "state_file": "state.bin",
+  "state_bytes": 5088,
+  "state_sha256": "262f4b3ce79712ad0c4db1e8a1961a2e26876ae0d1889ac72a966c2dd3186f35",
+  "created_at": "2026-12-02T22:32:56-0300",
+  "boot_id": "d0066c57-f901-41c0-a7f6-f579ae1e43dd",
+  "hardware": {
+    "kernel": "6.18.44-fc-v1157",
+    "machine": "x86_64"
+  },
+  "compatibility": "validated",
+  "frame_counter": 5240
+}

@@ -1,0 +1,11 @@
+[package]
+name = "nova-detection"
+description = "Lectura de metadatos locales: formato KeyValues (VDF/ACF), registro de Windows y rutas conocidas."
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+[lints]
+workspace = true

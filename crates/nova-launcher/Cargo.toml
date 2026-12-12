@@ -1,0 +1,13 @@
+[package]
+name = "nova-launcher"
+description = "Lanzamiento de juegos mediante mecanismos compatibles (URI, ejecutable, script, acceso directo)."
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+nova-core.workspace = true
+opener.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

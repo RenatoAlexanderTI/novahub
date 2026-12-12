@@ -1,0 +1,58 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/nova-core",
+  "crates/nova-ipc",
+  "crates/nova-database",
+  "crates/nova-detection",
+  "crates/nova-providers",
+  "crates/nova-launcher",
+  "crates/nova-memory",
+  "crates/nova-restore",
+  "crates/nova-storage",
+  "crates/nova-engine",
+  "apps/nova-agent",
+  "apps/nova-devbridge",
+  "apps/nova-qr-lab",
+  "apps/nova-ui/src-tauri",
+]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+
+[workspace.dependencies]
+nova-core = { path = "crates/nova-core" }
+nova-ipc = { path = "crates/nova-ipc" }
+nova-database = { path = "crates/nova-database" }
+nova-detection = { path = "crates/nova-detection" }
+nova-providers = { path = "crates/nova-providers" }
+nova-launcher = { path = "crates/nova-launcher" }
+nova-memory = { path = "crates/nova-memory" }
+nova-restore = { path = "crates/nova-restore" }
+nova-storage = { path = "crates/nova-storage" }
+nova-engine = { path = "crates/nova-engine" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util", "signal"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
+interprocess = { version = "2", features = ["tokio"] }
+uuid = { version = "1", features = ["v4"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+tracing-appender = "0.2"
+dirs = "7"
+opener = "0.9"
+futures = "0.3"
+tempfile = "3"
+reqwest = { version = "0.13", default-features = false, features = ["json", "native-tls"] }
+
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(nova_check_windows)'] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

@@ -1,0 +1,30 @@
+[package]
+name = "nova-engine"
+description = "Orquestador de NOVA: coordina Biblioteca, proveedores, lanzamiento, métricas y (Fase 5) sesiones."
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+nova-core.workspace = true
+nova-ipc.workspace = true
+nova-database.workspace = true
+nova-providers.workspace = true
+nova-launcher.workspace = true
+nova-memory.workspace = true
+nova-restore.workspace = true
+nova-storage.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+reqwest.workspace = true
+futures.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"
+
+[lints]
+workspace = true

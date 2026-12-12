@@ -1,0 +1,14 @@
+[package]
+name = "nova-core"
+description = "Dominio puro de NOVA: biblioteca y sesiones. Sin I/O."
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

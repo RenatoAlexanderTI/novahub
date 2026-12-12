@@ -1,0 +1,20 @@
+[package]
+name = "nova-qr-lab"
+description = "Laboratorio de Quick Resume: prueba suspensión/reanudación y QR-E con procesos REALES y controlados (ADR-0004, paso 0). No se distribuye."
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+nova-core.workspace = true
+nova-restore.workspace = true
+nova-engine.workspace = true
+nova-ipc.workspace = true
+nova-database.workspace = true
+nova-providers.workspace = true
+nova-storage.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

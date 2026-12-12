@@ -1,0 +1,10 @@
+/target
+node_modules/
+apps/nova-ui/dist/
+apps/nova-ui/src-tauri/gen/
+.impeccable/review/
+*.log
+apps/nova-ui/src-tauri/binaries/
+suspend-diag-*.json
+# Proyecto de terceros usado como referencia
+scarlett/

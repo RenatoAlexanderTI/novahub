@@ -1,0 +1,202 @@
+use nova_core::library::{ArtworkKind, SourceKind};
+use nova_providers::custom::CustomGameInput;
+use serde::{Deserialize, Serialize};
+
+/// Se incrementa con cada cambio incompatible del protocolo.
+pub const PROTOCOL_VERSION: u32 = 1;
+
+/// Nombre del socket local (en Windows: `\\.\pipe\nova-agent-v1`).
+pub const SOCKET_NAME: &str = "nova-agent-v1";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "method", content = "params", rename_all = "snake_case")]
+pub enum Request {
+    AgentInfo,
+    /// Cierre ordenado del agente (lo usan los scripts de desarrollo antes de recompilarlo).
+    /// El agente lo rechaza si hay sesiones de Quick Resume vivas.
+    AgentShutdown,
+    LibraryList { include_hidden: bool },
+    /// Inicia un escaneo en segundo plano. El final se notifica con `Event::ScanFinished`.
+    LibraryScan,
+    GameGet { id: String },
+    GameLaunch { id: String },
+    GameOpenFolder { id: String },
+    GameUpdate { id: String, patch: GamePatchDto },
+    GameSetCover { id: String, path: String },
+    /// Juegos personalizados: se eliminan. Juegos detectados: se ocultan (volverían al escanear).
+    GameRemove { id: String },
+    CustomInspect { target: String },
+    CustomAdd { input: CustomGameInput },
+    CustomUpdate { id: String, input: CustomGameInput },
+    ProvidersStatus,
+    MetricsSnapshot,
+    SessionsList,
+    ArtworkPath { id: String, kind: ArtworkKind },
+    // ---- Quick Resume (Fase 3)
+    /// Sesiones + memoria + límites: todo lo que necesitan el Switcher y la vista Quick Resume.
+    QuickResumeState,
+    SessionSuspend { id: String },
+    SessionResume { id: String },
+    /// Cierre ordenado del juego (WM_CLOSE). Sin `confirm` devuelve `CONFIRM_CLOSE`.
+    /// Si estaba suspendido se reanuda primero (un proceso congelado no puede cerrarse solo).
+    /// La sesión pasa a `CLOSING`; si el juego no termina a tiempo vuelve a `RUNNING` con aviso.
+    SessionClose { id: String, #[serde(default)] confirm: bool },
+    /// Termina los procesos de la sesión (comprobando su identidad) **sin** dar al juego ocasión de
+    /// guardar. Solo con `confirm`; sin él devuelve `CONFIRM_FORCE_CLOSE`.
+    SessionForceClose { id: String, #[serde(default)] confirm: bool },
+    /// Deja de esperar la verificación de una reanudación o de un cierre en curso (los procesos no
+    /// se tocan: solo se deja de esperar y se informa lo comprobado hasta ese momento).
+    QrCancel,
+    /// «Traer al frente» un juego en marcha: el agente localiza y valida su ventana, la restaura y
+    /// pide el primer plano. Si Windows no se lo permite, la respuesta incluye `activation` para
+    /// que la interfaz (que recibió la pulsación del usuario) active la ventana.
+    SessionFocus { id: String },
+    /// Resultado del intento de activación hecho por la interfaz. El agente comprueba el primer
+    /// plano real y deja la sesión en `FOREGROUND_CONFIRMED` o `BACKGROUND_ACTIVE`.
+    SessionFocusReport { id: String, #[serde(default)] ui: serde_json::Value },
+    /// Descarta una sesión guardada o con error. Si hay estado guardado exige `confirm`.
+    SessionDiscard { id: String, #[serde(default)] confirm: bool },
+    SessionEvents { id: String },
+    /// Suspende el juego activo (si es compatible) y abre o reanuda `game_id`.
+    /// Si el activo es QR-0 y no hay `confirm_qr0`, devuelve `CONFIRM_QR0`.
+    SwitchTo { game_id: String, #[serde(default)] confirm_qr0: bool },
+    /// Pide a las ventanas de NOVA que muestren el Switcher.
+    SwitcherShow,
+    /// `0` = automático según recursos medidos; 1–8 = límite manual.
+    QrSetMaxSuspended { value: usize },
+    /// Suspensión profunda (recortar el working set tras congelar).
+    QrSetDeep { enabled: bool },
+    /// Atajo del Switcher: combinación, si está registrado y por qué no.
+    SwitcherConfig,
+    /// Cambia el atajo (`Ctrl+Alt+Space`). Comprueba reservas y conflictos antes de guardar.
+    SwitcherSetHotkey { accelerator: String },
+    /// Combinación del mando para abrir NOVA desde cualquier juego (y estado del lector).
+    PadComboConfig,
+    /// Cambia la combinación. Se valida (mínimo dos botones, con un modificador) antes de guardar.
+    PadComboSet { combo: nova_core::padcombo::PadCombo },
+    QrResetGameCompat { game_id: String },
+    /// Estado de compatibilidad de Quick Resume de un juego y su historial de intentos.
+    QrGameCompat { game_id: String },
+    /// Estado de las bibliotecas de las cuentas (Steam, Epic): conexión y última sincronización.
+    LibraryAccounts,
+    /// Sincroniza la biblioteca de las cuentas (y vuelve a escanear lo instalado). `force`: ignora
+    /// la caché local.
+    LibrarySync { force: bool },
+    /// Conecta la biblioteca de Steam con un SteamID y una clave Web API (la clave va al almacén
+    /// seguro del sistema; nunca se devuelve).
+    SteamConnect { steam_id: String, api_key: Option<String> },
+    SteamDisconnect,
+    /// Usar (o no) la caché del Epic Games Launcher de este PC como biblioteca de Epic.
+    EpicLibraryEnabled { enabled: bool },
+    /// Abre el flujo oficial de instalación del cliente del proveedor.
+    GameInstall { id: String },
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct GamePatchDto {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub reset_name: bool,
+    #[serde(default)]
+    pub source_override: Option<SourceKind>,
+    #[serde(default)]
+    pub reset_source: bool,
+    #[serde(default)]
+    pub favorite: Option<bool>,
+    #[serde(default)]
+    pub hidden: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ApiError {
+    /// Código estable para la UI (`NOT_FOUND`, `INVALID_INPUT`, `LAUNCH_FAILED`, …).
+    pub code: String,
+    /// Mensaje en español, listo para mostrar.
+    pub message: String,
+    /// Datos para que la UI ofrezca una acción (p. ej. la sesión candidata a cerrar).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<serde_json::Value>,
+}
+
+impl ApiError {
+    pub fn new(code: &str, message: impl Into<String>) -> Self {
+        Self { code: code.into(), message: message.into(), data: None }
+    }
+
+    pub fn with_data(mut self, data: serde_json::Value) -> Self {
+        self.data = Some(data);
+        self
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Event {
+    LibraryChanged,
+    ScanStarted,
+    ScanFinished { providers: serde_json::Value },
+    /// Cambió el estado de sincronización de una biblioteca de cuenta.
+    LibraryAccountsChanged { accounts: serde_json::Value },
+    GameLaunched { id: String },
+    /// Una sesión de Quick Resume cambió (estado, procesos o juego activo).
+    SessionChanged { id: String },
+    /// El usuario pulsó el atajo del Switcher (o lo pidió otra ventana).
+    SwitcherRequested,
+    /// El usuario pulsó la combinación del mando para abrir NOVA HUB (ventana principal).
+    HubRequested,
+    /// Aviso del agente para mostrar al usuario (p. ej. la interfaz no se pudo abrir).
+    AgentNotice { level: String, message: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ClientFrame {
+    Request { id: u64, request: Request },
+    /// Conexión dedicada a eventos. `ui`: es la interfaz de NOVA (puede mostrar el Switcher).
+    Subscribe {
+        #[serde(default)]
+        ui: bool,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ServerFrame {
+    Response {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ok: Option<serde_json::Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<ApiError>,
+    },
+    Event { event: Event },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wire_format_is_stable() {
+        let f = ClientFrame::Request { id: 7, request: Request::LibraryList { include_hidden: false } };
+        assert_eq!(
+            serde_json::to_string(&f).unwrap(),
+            r#"{"type":"request","id":7,"request":{"method":"library_list","params":{"include_hidden":false}}}"#
+        );
+        let unit: ClientFrame =
+            serde_json::from_str(r#"{"type":"request","id":1,"request":{"method":"library_scan"}}"#).unwrap();
+        assert_eq!(unit, ClientFrame::Request { id: 1, request: Request::LibraryScan });
+        let ev = ServerFrame::Event { event: Event::LibraryChanged };
+        assert_eq!(serde_json::to_string(&ev).unwrap(), r#"{"type":"event","event":{"kind":"library_changed"}}"#);
+    }
+
+    #[test]
+    fn custom_add_accepts_partial_input() {
+        let s = r#"{"type":"request","id":2,"request":{"method":"custom_add","params":{"input":{"name":"X","target":"steam://rungameid/1"}}}}"#;
+        let f: ClientFrame = serde_json::from_str(s).unwrap();
+        let ClientFrame::Request { request: Request::CustomAdd { input }, .. } = f else { panic!() };
+        assert_eq!(input.name, "X");
+        assert!(!input.confirm_script);
+    }
+}
