@@ -5,8 +5,9 @@ persistencia **SISTEMA**, interfaz **AMBAS** (Hub + Switcher), alcance **RESUME*
 
 Este documento separa en cada punto lo **implementado**, lo **probado en Linux** (procesos reales),
 lo **compilado para Windows** (`x86_64-pc-windows-gnu`, enlazado con MinGW) y lo **validado en
-Windows real**. En este ciclo no hubo acceso a un equipo Windows: nada figura como validado en
-Windows salvo lo que ya lo estaba antes.
+Windows real**. En este ciclo no hubo un escritorio Windows interactivo: lo único ejecutado en
+Windows real son las pruebas automáticas de la CI (Windows Server 2025, §8). La suspensión,
+hibernación y apagado reales, Core Audio, la clave Run y la bandeja siguen pendientes (§9).
 
 ---
 
@@ -189,7 +190,8 @@ Error nuevo en la capa nativa: `PROTOCOL_MISMATCH`.
 | Prueba | Resultado en este ciclo |
 |---|---|
 | `cargo fmt --all --check` | correcto |
-| `cargo test --workspace --exclude nova-hub` (Linux, procesos reales) | ver §11 del informe final; 0 fallos |
+| `cargo test --workspace --exclude nova-hub` (Linux, procesos reales) | 211 correctas, 0 fallos (local y CI ubuntu-26.04) |
+| CI `windows` en Windows Server 2025 (MSVC): `clippy -D warnings` + `cargo test --workspace --exclude nova-hub` | 196 correctas, 0 fallos; incluye recuperación, almacén de checkpoints, servicio de sistema y la ida y vuelta por el **named pipe real con su DACL** (el propio usuario conecta; el PID del cliente lo verifica Windows) |
 | `cargo clippy --workspace --exclude nova-hub --all-targets -- -D warnings` | 0 avisos |
 | `RUSTFLAGS=--cfg nova_check_windows cargo clippy …` | 0 avisos |
 | `cargo clippy --workspace --target x86_64-pc-windows-gnu -- -D warnings` (incluye Tauri) | 0 avisos |
@@ -198,7 +200,7 @@ Error nuevo en la capa nativa: `PROTOCOL_MISMATCH`.
 | `npm run build` (tsc + Vite) | correcto |
 | `scripts/e2e-browser.mjs` contra el agente real (Linux) | 8/8 |
 | `nova-qr-lab power prepare/verify` (Linux, mismo arranque; proceso muerto) | conservado 7/7; perdido detectado |
-| Tauri build, pruebas en Windows, S3/S4/apagado reales | **no ejecutados aquí** |
+| Tauri build (instalador), S3/S4/apagado reales, Core Audio y clave Run en un escritorio Windows | **no ejecutados** (sin equipo Windows interactivo) |
 
 Laboratorio de energía en Windows (`scripts/verify-power.ps1`):
 
@@ -222,10 +224,11 @@ de juego (rollback).
 3. Juegos D3D11/D3D12 suspendidos por NOVA a través de una hibernación (dispositivo perdido o no).
 4. Core Audio (nivel, silencio, dispositivo predeterminado cambiado en caliente, sin dispositivo).
 5. Clave `Run` en los cuatro modos; arranque `--tray`; bandeja con estado real.
-6. DACL del canal: otro usuario no puede conectarse; la UI y nova-devbridge sí.
+6. DACL del canal: el propio usuario conecta (verificado en la CI de Windows); falta comprobar que
+   otro usuario **no** puede y que nova-devbridge sí.
 7. `AllowSetForegroundWindow` restringido: el Switcher y la vuelta al juego siguen cogiendo el foco.
 8. Sustitución del agente por versión de protocolo distinta.
-9. Pruebas del workspace en Windows MSVC (job `windows` de la CI).
+9. ~~Pruebas del workspace en Windows MSVC~~: hechas en la CI (196/196).
 
 ## 10. Limitaciones conocidas
 
