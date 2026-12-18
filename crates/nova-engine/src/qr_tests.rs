@@ -16,6 +16,22 @@ fn engine(data: &Path) -> Arc<Engine> {
     Engine::new(dirs, db, vec![Arc::new(SteamProvider::with_root(data.join("no-steam")))])
 }
 
+/// Argumentos para que la copia de `sleep` duerma 120 s. Con coreutils multillamada (uutils, p. ej.
+/// Ubuntu 26.04) el binario elige la utilidad por el nombre del ejecutable: renombrado como el juego
+/// no sabe qué hacer, así que se le indica `sleep` como primer argumento.
+fn sleep_args(exe: &Path) -> Vec<String> {
+    let works = std::process::Command::new(exe).arg("0").status().is_ok_and(|s| s.success());
+    if works {
+        vec!["120".into()]
+    } else {
+        assert!(
+            std::process::Command::new(exe).args(["sleep", "0"]).status().is_ok_and(|s| s.success()),
+            "la copia de /bin/sleep no funciona ni como sleep ni como coreutils multillamada"
+        );
+        vec!["sleep".into(), "120".into()]
+    }
+}
+
 /// Copia `sleep` a `<root>/Games/<name>/<name>` y lo registra como juego personalizado.
 /// (Se inserta directamente: la validación de la UI exige un ejecutable PE de Windows.)
 async fn add_game(e: &Arc<Engine>, root: &Path, name: &str) -> String {
@@ -23,8 +39,7 @@ async fn add_game(e: &Arc<Engine>, root: &Path, name: &str) -> String {
     fs::create_dir_all(&dir).unwrap();
     let exe = dir.join(name);
     fs::copy("/bin/sleep", &exe).unwrap();
-    let launch =
-        nova_core::library::LaunchSpec::Executable { path: exe.display().to_string(), args: vec!["120".into()], working_dir: None };
+    let launch = nova_core::library::LaunchSpec::Executable { path: exe.display().to_string(), args: sleep_args(&exe), working_dir: None };
     let dir_s = dir.display().to_string();
     let id = e
         .with_db(|db| {
