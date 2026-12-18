@@ -150,7 +150,9 @@ pub fn assess(i: &AdmissionInput) -> Admission {
     }
     let Some(h) = headroom else {
         reasons.push(match ram_pct {
-            Some(_) => "La memoria comprometida no se puede medir o el sistema no impone su límite: la decisión se basa solo en la RAM.".into(),
+            Some(_) => {
+                "La memoria comprometida no se puede medir o el sistema no impone su límite: la decisión se basa solo en la RAM.".into()
+            }
             None => "No se pudo medir la memoria del sistema.".into(),
         });
         out.reasons = reasons;
@@ -212,18 +214,8 @@ mod tests {
             trend_per_min: None,
             suspended: vec![
                 SuspendedLoad { session_id: "a".into(), game_name: "Viejo".into(), commit: Some(GB), captured_at: 10 },
-                SuspendedLoad {
-                    session_id: "b".into(),
-                    game_name: "Grande".into(),
-                    commit: Some(5 * GB),
-                    captured_at: 20,
-                },
-                SuspendedLoad {
-                    session_id: "c".into(),
-                    game_name: "Nuevo".into(),
-                    commit: Some(8 * GB),
-                    captured_at: 30,
-                },
+                SuspendedLoad { session_id: "b".into(), game_name: "Grande".into(), commit: Some(5 * GB), captured_at: 20 },
+                SuspendedLoad { session_id: "c".into(), game_name: "Nuevo".into(), commit: Some(8 * GB), captured_at: 30 },
             ],
         }
     }

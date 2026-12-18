@@ -107,15 +107,12 @@ fn error_json(e: IpcError) -> Value {
 
 #[tauri::command]
 async fn nova_request(link: tauri::State<'_, AgentLink>, request: Value) -> Result<Value, Value> {
-    let req: Request = serde_json::from_value(request)
-        .map_err(|e| json!({ "code": "BAD_REQUEST", "message": e.to_string() }))?;
+    let req: Request = serde_json::from_value(request).map_err(|e| json!({ "code": "BAD_REQUEST", "message": e.to_string() }))?;
     // Peticiones que terminan con un juego en primer plano: esta interfaz acaba de recibir la
     // pulsación del usuario, así que es quien tiene el derecho de primer plano. Se lo cede al
     // agente y, si el agente aun así no lo consigue, activa ella la ventana (foreground.rs).
-    let wants_foreground = matches!(
-        req,
-        Request::SessionResume { .. } | Request::SwitchTo { .. } | Request::GameLaunch { .. } | Request::SessionFocus { .. }
-    );
+    let wants_foreground =
+        matches!(req, Request::SessionResume { .. } | Request::SwitchTo { .. } | Request::GameLaunch { .. } | Request::SessionFocus { .. });
     if wants_foreground {
         if let Some(pid) = link.agent_pid().await {
             foreground::allow_for(pid);
@@ -130,11 +127,7 @@ async fn nova_request(link: tauri::State<'_, AgentLink>, request: Value) -> Resu
 
 /// `activation` en la respuesta (directa o dentro de `target` para `switch_to`).
 fn find_activation(v: &Value) -> Option<Value> {
-    [v.get("activation"), v.get("target").and_then(|t| t.get("activation"))]
-        .into_iter()
-        .flatten()
-        .find(|a| a.is_object())
-        .cloned()
+    [v.get("activation"), v.get("target").and_then(|t| t.get("activation"))].into_iter().flatten().find(|a| a.is_object()).cloned()
 }
 
 /// Activa desde la interfaz la ventana que el agente no pudo poner al frente e informa al agente,
@@ -151,7 +144,9 @@ async fn coordinate_focus(link: &AgentLink, v: &mut Value) {
     let start = a.get("start").and_then(Value::as_u64);
     let ui = tauri::async_runtime::spawn_blocking(move || foreground::activate(hwnd, pid, start)).await.unwrap_or(Value::Null);
     let focus = match link.call(Request::SessionFocusReport { id, ui: ui.clone() }).await {
-        Ok(view) => json!({ "stage": view.get("resume_stage").cloned().unwrap_or(Value::Null), "detail": view.get("detail").cloned().unwrap_or(Value::Null), "ui": ui }),
+        Ok(view) => {
+            json!({ "stage": view.get("resume_stage").cloned().unwrap_or(Value::Null), "detail": view.get("detail").cloned().unwrap_or(Value::Null), "ui": ui })
+        }
         Err(e) => json!({ "stage": Value::Null, "error": e.to_string(), "ui": ui }),
     };
     if let Some(o) = v.as_object_mut() {
@@ -474,9 +469,7 @@ pub fn run() {
             let app = ctx.app_handle().clone();
             let path = request.uri().path().trim_start_matches('/').to_string();
             tauri::async_runtime::spawn(async move {
-                let not_found = || {
-                    tauri::http::Response::builder().status(404).body(Vec::new()).expect("respuesta")
-                };
+                let not_found = || tauri::http::Response::builder().status(404).body(Vec::new()).expect("respuesta");
                 let mut parts = path.splitn(2, '/');
                 let (Some(id), Some(kind)) = (parts.next(), parts.next()) else {
                     return responder.respond(not_found());

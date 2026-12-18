@@ -67,17 +67,8 @@ mod win {
         for _ in 0..4 {
             let mut bytes = (buf.len() * 2) as u32;
             // SAFETY: punteros válidos durante la llamada; `bytes` refleja el tamaño real de `buf`.
-            let rc = unsafe {
-                RegGetValueW(
-                    root,
-                    sk.as_ptr(),
-                    vn.as_ptr(),
-                    flags,
-                    std::ptr::null_mut(),
-                    buf.as_mut_ptr().cast(),
-                    &mut bytes,
-                )
-            };
+            let rc =
+                unsafe { RegGetValueW(root, sk.as_ptr(), vn.as_ptr(), flags, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut bytes) };
             match rc {
                 ERROR_SUCCESS => {
                     let len = (bytes as usize / 2).min(buf.len());

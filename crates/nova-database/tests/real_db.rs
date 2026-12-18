@@ -11,7 +11,8 @@ fn migrates_a_real_database_keeping_its_data() {
         let mut st = c.prepare("SELECT id, name, install_state FROM games ORDER BY id").unwrap();
         st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().collect::<Result<_, _>>().unwrap()
     };
-    let sessions_before: i64 = rusqlite::Connection::open(&path).unwrap().query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get(0)).unwrap();
+    let sessions_before: i64 =
+        rusqlite::Connection::open(&path).unwrap().query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get(0)).unwrap();
     let db = nova_database::Database::open(std::path::Path::new(&path)).unwrap();
     let games = db.library().list(true).unwrap();
     println!("juegos tras migrar: {:?}", games.iter().map(|g| (&g.name, g.install_state, g.owned_via)).collect::<Vec<_>>());

@@ -109,10 +109,7 @@ impl SessionState {
     }
     /// Estados que cuentan como "sesión viva" (una por juego, ADR-0001 regla 3).
     pub fn is_live(self) -> bool {
-        matches!(
-            self,
-            Self::Launching | Self::Running | Self::Capturing | Self::Suspended | Self::Saved | Self::Restoring | Self::Closing
-        )
+        matches!(self, Self::Launching | Self::Running | Self::Capturing | Self::Suspended | Self::Saved | Self::Restoring | Self::Closing)
     }
 
     /// ¿Es válida la transición `self → to`? Las transiciones no listadas son errores de lógica:
@@ -140,12 +137,7 @@ impl SessionState {
     }
     /// Lista SQL de estados vivos: `'LAUNCHING','RUNNING',…`.
     pub fn live_sql_list() -> String {
-        ALL_STATES
-            .into_iter()
-            .filter(|s| s.is_live())
-            .map(|s| format!("'{}'", s.key()))
-            .collect::<Vec<_>>()
-            .join(",")
+        ALL_STATES.into_iter().filter(|s| s.is_live()).map(|s| format!("'{}'", s.key())).collect::<Vec<_>>().join(",")
     }
 }
 

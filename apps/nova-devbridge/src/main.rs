@@ -64,9 +64,7 @@ async fn events(State(b): State<Bridge>) -> Response {
             .into_response();
     }
     match IpcClient::subscribe(false).await {
-        Ok(rx) => Sse::new(async_stream(Some(rx)))
-            .keep_alive(axum::response::sse::KeepAlive::default())
-            .into_response(),
+        Ok(rx) => Sse::new(async_stream(Some(rx))).keep_alive(axum::response::sse::KeepAlive::default()).into_response(),
         Err(e) => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": { "code": "AGENT_UNAVAILABLE", "message": e.to_string() } })))
             .into_response(),
     }
@@ -130,11 +128,7 @@ async fn main() {
 
     let bridge = Bridge::default();
     match bridge.call(Request::AgentInfo).await {
-        Ok(info) => eprintln!(
-            "NOVA Agent conectado: PID {} · datos en {}",
-            info["pid"],
-            info["data_dir"].as_str().unwrap_or("?")
-        ),
+        Ok(info) => eprintln!("NOVA Agent conectado: PID {} · datos en {}", info["pid"], info["data_dir"].as_str().unwrap_or("?")),
         Err(e) => eprintln!("AVISO: NOVA Agent no disponible todavía: {e}"),
     }
 

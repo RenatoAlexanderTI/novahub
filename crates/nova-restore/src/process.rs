@@ -326,7 +326,9 @@ impl ProcessController {
         let p = &self.platform;
         p.thread_details(pids).map(|ts| {
             ts.into_iter()
-                .map(|t| (t.tid, PreThread { tid: t.tid, pid: t.pid, create_time: t.create_time, suspend_count: p.thread_suspend_count(t.tid) }))
+                .map(|t| {
+                    (t.tid, PreThread { tid: t.tid, pid: t.pid, create_time: t.create_time, suspend_count: p.thread_suspend_count(t.tid) })
+                })
                 .collect()
         })
     }
@@ -503,9 +505,7 @@ impl ProcessController {
         }
         // Verificación 2: ningún proceso nuevo (creado durante la suspensión) colgando del árbol.
         let snap = p.snapshot();
-        if let Some(newcomer) =
-            snap.iter().find(|s| pids.contains(&s.ppid) && !pids.contains(&s.pid) && !existing.contains(&s.id()))
-        {
+        if let Some(newcomer) = snap.iter().find(|s| pids.contains(&s.ppid) && !pids.contains(&s.pid) && !existing.contains(&s.id())) {
             let err = SuspendError::NewProcess { pid: newcomer.pid };
             self.record_failure(&err, None, Some(newcomer.pid), &pids, &calls, &baseline, None, attempts, started);
             if let Some(c) = kernel_check {
@@ -564,7 +564,13 @@ impl ProcessController {
 
     /// Cancela una suspensión: rollback verificado y el resultado en el informe del fallo.
     /// Devuelve el error original, o «recuperación incompleta» si no se pudo confirmar.
-    fn cancel(&self, err: SuspendError, done: &[ProcId], baseline: &HashMap<u32, u32>, pre: Option<&HashMap<u32, PreThread>>) -> SuspendError {
+    fn cancel(
+        &self,
+        err: SuspendError,
+        done: &[ProcId],
+        baseline: &HashMap<u32, u32>,
+        pre: Option<&HashMap<u32, PreThread>>,
+    ) -> SuspendError {
         let rb = self.rollback(done, baseline, pre);
         let unrecovered = rb.unrecovered();
         let verified = rb.verified;
@@ -816,14 +822,26 @@ pub(crate) mod fake {
     }
 
     impl ProcessPlatform for FakePlatform {
-        fn name(&self) -> &'static str { "fake" }
-        fn snapshot(&self) -> Vec<ProcInfo> { self.procs.lock().unwrap().clone() }
-        fn alive(&self, id: &ProcId) -> bool { self.procs.lock().unwrap().iter().any(|p| p.pid == id.pid && p.start == id.start) }
-        fn check_access(&self, _pid: u32) -> Access { Access::Ok }
+        fn name(&self) -> &'static str {
+            "fake"
+        }
+        fn snapshot(&self) -> Vec<ProcInfo> {
+            self.procs.lock().unwrap().clone()
+        }
+        fn alive(&self, id: &ProcId) -> bool {
+            self.procs.lock().unwrap().iter().any(|p| p.pid == id.pid && p.start == id.start)
+        }
+        fn check_access(&self, _pid: u32) -> Access {
+            Access::Ok
+        }
         fn suspend(&self, id: &ProcId) -> Result<(), OpError> {
-            if !self.alive(id) { return Err(OpError::Gone); }
+            if !self.alive(id) {
+                return Err(OpError::Gone);
+            }
             let pid = id.pid;
-            if *self.fail_suspend.lock().unwrap() == Some(pid) { return Err(OpError::Failed("acceso denegado".into())); }
+            if *self.fail_suspend.lock().unwrap() == Some(pid) {
+                return Err(OpError::Failed("acceso denegado".into()));
+            }
             let vanish = *self.vanish_on_next_suspend.lock().unwrap();
             if let Some(v) = vanish {
                 if v != pid {
@@ -832,16 +850,22 @@ pub(crate) mod fake {
                 }
             }
             self.state.lock().unwrap().get_mut(&pid).unwrap().1 += 1;
-            if let Some(newp) = self.spawn_on_suspend.lock().unwrap().take() { self.procs.lock().unwrap().push(newp); }
+            if let Some(newp) = self.spawn_on_suspend.lock().unwrap().take() {
+                self.procs.lock().unwrap().push(newp);
+            }
             if let Some((victim, new_start)) = self.reuse_after_suspend.lock().unwrap().take() {
                 // Simula que `victim` termina y su PID lo hereda otro proceso.
-                for p in self.procs.lock().unwrap().iter_mut().filter(|p| p.pid == victim) { p.start = new_start; }
+                for p in self.procs.lock().unwrap().iter_mut().filter(|p| p.pid == victim) {
+                    p.start = new_start;
+                }
                 self.state.lock().unwrap().insert(victim, (4, 0));
             }
             Ok(())
         }
         fn resume(&self, id: &ProcId) -> Result<(), OpError> {
-            if !self.alive(id) { return Err(OpError::Gone); }
+            if !self.alive(id) {
+                return Err(OpError::Gone);
+            }
             {
                 let mut fr = self.fail_resume.lock().unwrap();
                 if let Some((pid, n)) = *fr {
@@ -851,7 +875,9 @@ pub(crate) mod fake {
                     }
                 }
             }
-            if *self.resume_noop.lock().unwrap() == Some(id.pid) { return Ok(()); }
+            if *self.resume_noop.lock().unwrap() == Some(id.pid) {
+                return Ok(());
+            }
             let mut s = self.state.lock().unwrap();
             let e = s.get_mut(&id.pid).unwrap();
             e.1 = e.1.saturating_sub(1);
@@ -876,24 +902,50 @@ pub(crate) mod fake {
             }
             let s = self.state.lock().unwrap();
             let partial = *self.partial.lock().unwrap();
-            pids.iter().filter_map(|p| s.get(p).map(|(t, c)| {
-                let susp = if *c > 0 { if Some(*p) == partial { t - 1 } else { *t } } else { 0 };
-                (*p, ThreadCounts { total: *t, suspended: susp })
-            })).collect()
+            pids.iter()
+                .filter_map(|p| {
+                    s.get(p).map(|(t, c)| {
+                        let susp = if *c > 0 {
+                            if Some(*p) == partial {
+                                t - 1
+                            } else {
+                                *t
+                            }
+                        } else {
+                            0
+                        };
+                        (*p, ThreadCounts { total: *t, suspended: susp })
+                    })
+                })
+                .collect()
         }
         fn memory(&self, pid: u32) -> Option<MemCounters> {
             let c = self.state.lock().unwrap()[&pid].1;
             Some(MemCounters { working_set: if c > 0 { 10 } else { 100 }, private: 500, private_ws: Some(if c > 0 { 4 } else { 60 }) })
         }
-        fn can_trim(&self) -> bool { true }
-        fn trim(&self, id: &ProcId) -> bool { self.alive(id) }
-        fn windows_of(&self, _pids: &[u32]) -> Vec<WindowRef> { vec![] }
+        fn can_trim(&self) -> bool {
+            true
+        }
+        fn trim(&self, id: &ProcId) -> bool {
+            self.alive(id)
+        }
+        fn windows_of(&self, _pids: &[u32]) -> Vec<WindowRef> {
+            vec![]
+        }
         fn minimize(&self, _w: WindowRef) {}
-        fn restore_focus(&self, _w: WindowRef) -> bool { false }
-        fn responsive(&self, _w: WindowRef) -> Option<bool> { None }
+        fn restore_focus(&self, _w: WindowRef) -> bool {
+            false
+        }
+        fn responsive(&self, _w: WindowRef) -> Option<bool> {
+            None
+        }
         fn request_close(&self, _pids: &[u32]) {}
-        fn foreground_pid(&self) -> Option<u32> { None }
-        fn boot_time(&self) -> i64 { 0 }
+        fn foreground_pid(&self) -> Option<u32> {
+            None
+        }
+        fn boot_time(&self) -> i64 {
+            0
+        }
         fn thread_details(&self, pids: &[u32]) -> Option<Vec<crate::diag::ThreadDetail>> {
             let mut reads = self.reads.lock().unwrap();
             *reads += 1;
@@ -928,7 +980,11 @@ pub(crate) mod fake {
                 let pid = self.details.lock().unwrap().as_ref().and_then(|v| v.iter().find(|t| t.tid == tid).map(|t| t.pid));
                 return pid.and_then(|p| self.state.lock().unwrap().get(&p).map(|x| x.1)).ok_or_else(|| "hilo inexistente".into());
             }
-            if tid == 99 { Err("OpenThread: error de Windows 5".into()) } else { Ok(1) }
+            if tid == 99 {
+                Err("OpenThread: error de Windows 5".into())
+            } else {
+                Ok(1)
+            }
         }
     }
 }
@@ -982,7 +1038,18 @@ mod tests {
     }
 
     fn td(tid: u32, pid: u32, state: u32, wait_reason: u32, create_time: u64) -> crate::diag::ThreadDetail {
-        crate::diag::ThreadDetail { tid, pid, create_time, kernel_time: 0, user_time: 0, wait_time: 7, context_switches: 0, priority: 8, state, wait_reason }
+        crate::diag::ThreadDetail {
+            tid,
+            pid,
+            create_time,
+            kernel_time: 0,
+            user_time: 0,
+            wait_time: 7,
+            context_switches: 0,
+            priority: 8,
+            state,
+            wait_reason,
+        }
     }
 
     #[test]
@@ -990,9 +1057,9 @@ mod tests {
         let f = Arc::new(FakePlatform::with(&[(2, 1), (1, 0)]));
         *f.partial.lock().unwrap() = Some(2);
         *f.details.lock().unwrap() = Some(vec![
-            td(10, 2, 5, 5, 0),         // Waiting/Suspended: cumple el criterio
-            td(11, 2, 5, 15, 0),        // Waiting/WrQueue: no lo cumple
-            td(99, 2, 6, 0, u64::MAX),  // Transition, creado después, hilo que no se pudo abrir
+            td(10, 2, 5, 5, 0),        // Waiting/Suspended: cumple el criterio
+            td(11, 2, 5, 15, 0),       // Waiting/WrQueue: no lo cumple
+            td(99, 2, 6, 0, u64::MAX), // Transition, creado después, hilo que no se pudo abrir
             td(20, 1, 5, 5, 0),
         ]);
         let c = ProcessController::new(f.clone());
@@ -1104,7 +1171,9 @@ mod tests {
         // Mientras está suspendido, el proceso 2 termina y otro hereda su PID: al reanudar no se
         // toca el proceso nuevo y se informa como desaparecido.
         let r = c.suspend_tree(&ids(&[2, 1]), false).unwrap();
-        for p in f.procs.lock().unwrap().iter_mut().filter(|p| p.pid == 2) { p.start = 77; }
+        for p in f.procs.lock().unwrap().iter_mut().filter(|p| p.pid == 2) {
+            p.start = 77;
+        }
         f.state.lock().unwrap().insert(2, (4, 0));
         let rep = c.resume(&r).unwrap();
         assert_eq!(rep.gone, ids(&[2]));
@@ -1229,7 +1298,8 @@ mod tests {
             let rb = c.take_failure_report().unwrap().rollback.unwrap();
             assert!(rb.verified);
             // Solo se reanuda lo que NOVA llegó a suspender, en orden inverso.
-            let expect: Vec<u32> = [3u32, 2, 1].iter().copied().take_while(|p| *p != failing).collect::<Vec<_>>().into_iter().rev().collect();
+            let expect: Vec<u32> =
+                [3u32, 2, 1].iter().copied().take_while(|p| *p != failing).collect::<Vec<_>>().into_iter().rev().collect();
             assert_eq!(rb.resumed, expect);
         }
     }

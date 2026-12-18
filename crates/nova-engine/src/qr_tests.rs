@@ -23,22 +23,12 @@ async fn add_game(e: &Arc<Engine>, root: &Path, name: &str) -> String {
     fs::create_dir_all(&dir).unwrap();
     let exe = dir.join(name);
     fs::copy("/bin/sleep", &exe).unwrap();
-    let launch = nova_core::library::LaunchSpec::Executable {
-        path: exe.display().to_string(),
-        args: vec!["120".into()],
-        working_dir: None,
-    };
+    let launch =
+        nova_core::library::LaunchSpec::Executable { path: exe.display().to_string(), args: vec!["120".into()], working_dir: None };
     let dir_s = dir.display().to_string();
     let id = e
         .with_db(|db| {
-            db.library().insert_custom(
-                name,
-                &launch,
-                Some(&dir_s),
-                nova_core::library::LauncherRequirement::Unknown,
-                None,
-                now(),
-            )
+            db.library().insert_custom(name, &launch, Some(&dir_s), nova_core::library::LauncherRequirement::Unknown, None, now())
         })
         .unwrap();
     let report = nova_restore::compat::preliminary_report(Some(&dir), now());
@@ -293,11 +283,8 @@ async fn qre_real_retroarch_save_quit_restore() {
     let (ra, core, rom) = (parts[0], parts[1], parts[2]);
     let t = tempfile::tempdir().unwrap();
     let e = engine(&t.path().join("data"));
-    let launch = nova_core::library::LaunchSpec::Executable {
-        path: ra.into(),
-        args: vec!["-L".into(), core.into(), rom.into()],
-        working_dir: None,
-    };
+    let launch =
+        nova_core::library::LaunchSpec::Executable { path: ra.into(), args: vec!["-L".into(), core.into(), rom.into()], working_dir: None };
     let id = e
         .with_db(|db| db.library().insert_custom("Retro", &launch, None, nova_core::library::LauncherRequirement::Unknown, None, now()))
         .unwrap()
@@ -521,7 +508,13 @@ async fn compatibility_classification_end_to_end() {
     let ga = GameId(a.clone());
 
     // 1. Bloqueo heredado de la versión anterior tras un único fallo → migrado, no bloquea.
-    e.with_db(|db| db.settings().set(&format!("qr.blocked.{a}"), "La suspensión no fue segura (el proceso auxiliar x.exe (#1) no quedó completamente suspendido (9/11 hilos)). NOVA la canceló…")).unwrap();
+    e.with_db(|db| {
+        db.settings().set(
+            &format!("qr.blocked.{a}"),
+            "La suspensión no fue segura (el proceso auxiliar x.exe (#1) no quedó completamente suspendido (9/11 hilos)). NOVA la canceló…",
+        )
+    })
+    .unwrap();
     e.reconcile_sessions();
     assert!(e.with_db(|db| db.settings().get(&format!("qr.blocked.{a}"))).unwrap().is_none());
     let c = e.handle(Request::QrGameCompat { game_id: a.clone() }).await.unwrap();
@@ -551,7 +544,8 @@ async fn compatibility_classification_end_to_end() {
     let gb = GameId(b.clone());
     let mut h = History::default();
     for (i, sess) in ["s1", "s1", "s2"].iter().enumerate() {
-        let mut x = Attempt::new(now() - 10 + i as i64, Some(sess.to_string()), Outcome::PartialSuspension, "crs-handler.exe no quedó suspendido");
+        let mut x =
+            Attempt::new(now() - 10 + i as i64, Some(sess.to_string()), Outcome::PartialSuspension, "crs-handler.exe no quedó suspendido");
         x.process = Some("crs-handler.exe".into());
         x.kind = Some("USER_CPU".into());
         h.attempts.push(x);

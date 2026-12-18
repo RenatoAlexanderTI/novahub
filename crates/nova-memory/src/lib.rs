@@ -169,12 +169,7 @@ mod platform {
     extern "system" {
         fn GlobalMemoryStatusEx(lp_buffer: *mut MemoryStatusEx) -> i32;
         fn K32GetPerformanceInfo(p: *mut PerformanceInformation, cb: u32) -> i32;
-        fn GetDiskFreeSpaceExW(
-            dir: *const u16,
-            free_to_caller: *mut u64,
-            total: *mut u64,
-            total_free: *mut u64,
-        ) -> i32;
+        fn GetDiskFreeSpaceExW(dir: *const u16, free_to_caller: *mut u64, total: *mut u64, total_free: *mut u64) -> i32;
     }
 
     pub fn memory() -> SystemMetrics {
@@ -229,21 +224,38 @@ mod platform {
         let val = wide("PagingFiles");
         let mut len: u32 = 0;
         // SAFETY: primera llamada solo para conocer el tamaño.
-        if unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, sub.as_ptr(), val.as_ptr(), RRF_RT_REG_MULTI_SZ, std::ptr::null_mut(), std::ptr::null_mut(), &mut len) } != 0 {
+        if unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                sub.as_ptr(),
+                val.as_ptr(),
+                RRF_RT_REG_MULTI_SZ,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut len,
+            )
+        } != 0
+        {
             return None;
         }
         let mut buf = vec![0u16; (len as usize).div_ceil(2) + 2];
         let mut len2 = (buf.len() * 2) as u32;
         // SAFETY: `len2` es la capacidad real del búfer en bytes.
-        if unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, sub.as_ptr(), val.as_ptr(), RRF_RT_REG_MULTI_SZ, std::ptr::null_mut(), buf.as_mut_ptr(), &mut len2) } != 0 {
+        if unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                sub.as_ptr(),
+                val.as_ptr(),
+                RRF_RT_REG_MULTI_SZ,
+                std::ptr::null_mut(),
+                buf.as_mut_ptr(),
+                &mut len2,
+            )
+        } != 0
+        {
             return None;
         }
-        Some(
-            buf.split(|c| *c == 0)
-                .map(String::from_utf16_lossy)
-                .filter(|l| !l.trim().is_empty())
-                .collect(),
-        )
+        Some(buf.split(|c| *c == 0).map(String::from_utf16_lossy).filter(|l| !l.trim().is_empty()).collect())
     }
 
     pub fn pagefile(m: &SystemMetrics) -> Option<super::PagefileInfo> {
@@ -259,11 +271,8 @@ mod platform {
                 growth_estimate_bytes: Some(0),
             });
         };
-        let drive = if first.drive == '?' {
-            std::env::var("SystemDrive").ok().and_then(|d| d.chars().next()).unwrap_or('C')
-        } else {
-            first.drive
-        };
+        let drive =
+            if first.drive == '?' { std::env::var("SystemDrive").ok().and_then(|d| d.chars().next()).unwrap_or('C') } else { first.drive };
         let vol = disk(Path::new(&format!("{drive}:\\")));
         let growth = match (current, m.ram_total_bytes, &vol) {
             (Some(c), Some(ram), Some(v)) => Some(super::estimate_growth(first, ram, c, v.free_bytes, v.total_bytes)),
@@ -284,11 +293,7 @@ mod platform {
         let (mut free, mut total, mut total_free) = (0u64, 0u64, 0u64);
         // SAFETY: cadena terminada en NUL y punteros a variables locales.
         let ok = unsafe { GetDiskFreeSpaceExW(w.as_ptr(), &mut free, &mut total, &mut total_free) };
-        (ok != 0).then(|| DiskMetrics {
-            path: path.display().to_string(),
-            free_bytes: free,
-            total_bytes: total,
-        })
+        (ok != 0).then(|| DiskMetrics { path: path.display().to_string(), free_bytes: free, total_bytes: total })
     }
 }
 

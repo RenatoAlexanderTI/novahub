@@ -2,5 +2,5 @@
 //!
 //! Solo lectura. Nunca se leen credenciales ni tokens de los launchers.
 
-pub mod vdf;
 pub mod registry;
+pub mod vdf;

@@ -82,9 +82,7 @@ impl ServerConn {
         loop {
             match self.lines.next_line().await {
                 Ok(Some(l)) if l.trim().is_empty() => continue,
-                Ok(Some(l)) => {
-                    return serde_json::from_str(&l).map(Some).map_err(|e| IpcError::BadFrame(e.to_string()))
-                }
+                Ok(Some(l)) => return serde_json::from_str(&l).map(Some).map_err(|e| IpcError::BadFrame(e.to_string())),
                 Ok(None) => return Ok(None),
                 Err(e) => return Err(IpcError::Unavailable(e.to_string())),
             }
@@ -131,18 +129,13 @@ impl IpcClient {
 
     pub async fn call(&self, request: Request) -> Result<serde_json::Value, IpcError> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let mut line = serde_json::to_string(&ClientFrame::Request { id, request })
-            .map_err(|e| IpcError::BadFrame(e.to_string()))?;
+        let mut line = serde_json::to_string(&ClientFrame::Request { id, request }).map_err(|e| IpcError::BadFrame(e.to_string()))?;
         line.push('\n');
         let mut guard = self.inner.lock().await;
         let (lines, send) = &mut *guard;
         send.write_all(line.as_bytes()).await.map_err(|_| IpcError::Closed)?;
         loop {
-            let l = lines
-                .next_line()
-                .await
-                .map_err(|e| IpcError::Unavailable(e.to_string()))?
-                .ok_or(IpcError::Closed)?;
+            let l = lines.next_line().await.map_err(|e| IpcError::Unavailable(e.to_string()))?.ok_or(IpcError::Closed)?;
             match serde_json::from_str::<ServerFrame>(&l).map_err(|e| IpcError::BadFrame(e.to_string()))? {
                 ServerFrame::Response { id: rid, ok, error } if rid == id => {
                     return match error {

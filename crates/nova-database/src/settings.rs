@@ -14,10 +14,7 @@ impl<'c> SettingsRepo<'c> {
     }
 
     pub fn get(&self, key: &str) -> DbResult<Option<String>> {
-        Ok(self
-            .conn
-            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0))
-            .optional()?)
+        Ok(self.conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).optional()?)
     }
 
     pub fn set(&self, key: &str, value: &str) -> DbResult<()> {

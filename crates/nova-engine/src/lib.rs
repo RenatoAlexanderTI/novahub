@@ -10,14 +10,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use nova_core::library::{ArtworkKind, Game, GameId, InstallState, SourceKind};
 use nova_core::sessions::{SessionBadge, SessionId};
-use nova_restore::platform::ProcessPlatform;
-use nova_restore::process::ProcessController;
 use nova_core::Timestamp;
 use nova_database::library::GamePatch;
 use nova_database::{Database, DbError};
 use nova_ipc::{ApiError, Event, GamePatchDto, Request};
-use nova_providers::custom::{self, CustomGameInput, CustomError};
+use nova_providers::custom::{self, CustomError, CustomGameInput};
 use nova_providers::{GameProvider, ProviderPresence};
+use nova_restore::platform::ProcessPlatform;
+use nova_restore::process::ProcessController;
 use nova_storage::{DataDirs, StorageError};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -158,10 +158,7 @@ impl Engine {
 
     /// ¿Se puede cerrar el agente sin perder estado? Nunca con sesiones de Quick Resume vivas.
     pub fn can_shutdown(&self) -> Result<(), ApiError> {
-        let live = self.with_db(|db| db.sessions().list())?
-            .into_iter()
-            .filter(|s| s.state.is_live())
-            .count();
+        let live = self.with_db(|db| db.sessions().list())?.into_iter().filter(|s| s.state.is_live()).count();
         if live > 0 {
             return Err(ApiError::new(
                 "SESSIONS_ACTIVE",
@@ -218,9 +215,8 @@ impl Engine {
                     o.games
                         .iter()
                         .map(|g| {
-                            let dir = (g.install_state == InstallState::Installed)
-                                .then(|| g.install_path.as_deref().map(Path::new))
-                                .flatten();
+                            let dir =
+                                (g.install_state == InstallState::Installed).then(|| g.install_path.as_deref().map(Path::new)).flatten();
                             nova_restore::compat::preliminary_report(dir, now())
                         })
                         .collect::<Vec<_>>()
@@ -352,9 +348,7 @@ impl Engine {
             Request::GameLaunch { id } => self.launch_game(GameId(id)).await,
             Request::GameOpenFolder { id } => {
                 let g = self.with_db(|db| db.library().get(&GameId(id)))?;
-                let path = g
-                    .install_path
-                    .ok_or_else(|| ApiError::new("NO_FOLDER", "Este juego no tiene carpeta de instalación."))?;
+                let path = g.install_path.ok_or_else(|| ApiError::new("NO_FOLDER", "Este juego no tiene carpeta de instalación."))?;
                 tokio::task::spawn_blocking(move || nova_launcher::open_folder(&path))
                     .await
                     .map_err(|e| ApiError::new("INTERNAL", e.to_string()))?
@@ -399,7 +393,11 @@ impl Engine {
             }
             Request::SessionsList => {
                 let me = Arc::clone(self);
-                to_json(tokio::task::spawn_blocking(move || me.session_views()).await.map_err(|e| ApiError::new("INTERNAL", e.to_string()))??)
+                to_json(
+                    tokio::task::spawn_blocking(move || me.session_views())
+                        .await
+                        .map_err(|e| ApiError::new("INTERNAL", e.to_string()))??,
+                )
             }
             Request::QuickResumeState => self.quick_resume_state().await,
             Request::SessionSuspend { id } => self.suspend_session(SessionId(id)).await,
@@ -519,9 +517,7 @@ impl Engine {
         for p in &self.providers {
             let p = Arc::clone(p);
             let source = p.source();
-            let presence = tokio::task::spawn_blocking(move || p.presence())
-                .await
-                .unwrap_or(ProviderPresence::NotDetected);
+            let presence = tokio::task::spawn_blocking(move || p.presence()).await.unwrap_or(ProviderPresence::NotDetected);
             out.push(ProviderStatus {
                 source,
                 label: source.label(),
@@ -554,10 +550,10 @@ pub use quick_resume::{hide_windows, plan_hide, recover_window, unhide_windows, 
 pub use switcher::{HotkeyService, HotkeyStatus, PadComboService, PadStatus, SETTING_HOTKEY, SETTING_PAD_COMBO};
 
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
 mod library_tests;
-#[cfg(test)]
-mod window_tests;
 #[cfg(all(test, unix))]
 mod qr_tests;
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod window_tests;

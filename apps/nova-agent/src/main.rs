@@ -12,13 +12,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use interprocess::local_socket::traits::tokio::Listener as _;
 use nova_database::Database;
 use nova_engine::Engine;
 use nova_ipc::{ClientFrame, IpcError, Request, ServerConn, ServerFrame};
 use nova_providers::epic::EpicProvider;
 use nova_providers::steam::SteamProvider;
 use nova_storage::DataDirs;
-use interprocess::local_socket::traits::tokio::Listener as _;
 use tokio::io::AsyncWriteExt;
 use tracing_subscriber::{fmt, prelude::*, EnvFilter};
 
@@ -63,8 +63,7 @@ fn mtime(p: &std::path::Path) -> Option<std::time::SystemTime> {
 /// ¿Responde el servidor de desarrollo de Vite? (IPv4 o IPv6: Node puede escuchar solo en ::1).
 fn dev_server_up() -> bool {
     ["127.0.0.1:1420", "[::1]:1420"].iter().any(|a| {
-        a.parse::<std::net::SocketAddr>()
-            .is_ok_and(|addr| std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok())
+        a.parse::<std::net::SocketAddr>().is_ok_and(|addr| std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok())
     })
 }
 
@@ -94,7 +93,11 @@ async fn on_ui_request(engine: Arc<Engine>, state: Arc<tokio::sync::Mutex<UiSpaw
     // Si ya se está abriendo una interfaz, esta pulsación espera a ese intento.
     let Ok(mut st) = state.try_lock() else { return };
     let Some(path) = ui_path() else {
-        notice(&engine, "warn", "Pediste abrir NOVA, pero no hay ninguna ventana de NOVA abierta ni se encontró nova-hub junto al agente.".into());
+        notice(
+            &engine,
+            "warn",
+            "Pediste abrir NOVA, pero no hay ninguna ventana de NOVA abierta ni se encontró nova-hub junto al agente.".into(),
+        );
         return;
     };
     if let Some((p, t)) = &st.incompatible {

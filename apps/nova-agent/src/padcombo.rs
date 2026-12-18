@@ -244,7 +244,15 @@ pub fn bring_nova_to_front(title: &str, wait: Duration) -> bool {
             AttachThreadInput(me, fg_thread, 0);
         }
         let ok = GetForegroundWindow() == hwnd;
-        tracing::info!(ventana = title, hwnd, unida = attached, responde = fg_responds, aceptado = accepted, confirmado = ok, "NOVA al frente con el mando");
+        tracing::info!(
+            ventana = title,
+            hwnd,
+            unida = attached,
+            responde = fg_responds,
+            aceptado = accepted,
+            confirmado = ok,
+            "NOVA al frente con el mando"
+        );
         ok
     }
 }

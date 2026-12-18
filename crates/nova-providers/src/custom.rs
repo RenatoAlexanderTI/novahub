@@ -29,10 +29,8 @@ const KNOWN_SCHEMES: &[&str] = &[
 ];
 
 /// Protocolos que nunca se aceptan (ejecución de código o acceso a archivos por la puerta de atrás).
-const BLOCKED_SCHEMES: &[&str] = &[
-    "file", "javascript", "data", "vbscript", "ms-msdt", "search-ms", "search", "ms-officecmd",
-    "shell", "ms-cxh", "ms-cxh-full",
-];
+const BLOCKED_SCHEMES: &[&str] =
+    &["file", "javascript", "data", "vbscript", "ms-msdt", "search-ms", "search", "ms-officecmd", "shell", "ms-cxh", "ms-cxh-full"];
 
 /// Caracteres que `cmd.exe` interpreta; no se aceptan en argumentos de scripts.
 const CMD_META: &[char] = &['&', '|', '<', '>', '^', '%', '!', '"', '\n', '\r'];
@@ -172,12 +170,7 @@ pub fn validate(input: &CustomGameInput) -> Result<ValidCustomGame, CustomError>
     if target.is_empty() {
         return Err(CustomError::EmptyTarget);
     }
-    let working_dir = input
-        .working_dir
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
+    let working_dir = input.working_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
     if let Some(wd) = &working_dir {
         if !Path::new(wd).is_dir() {
             return Err(CustomError::BadWorkingDir(wd.clone()));
@@ -237,12 +230,7 @@ pub fn validate(input: &CustomGameInput) -> Result<ValidCustomGame, CustomError>
         }
         _ => return Err(CustomError::Unsupported),
     };
-    Ok(ValidCustomGame {
-        name: name.to_string(),
-        launch,
-        install_path: parent,
-        needs_launcher: LauncherRequirement::NotRequired,
-    })
+    Ok(ValidCustomGame { name: name.to_string(), launch, install_path: parent, needs_launcher: LauncherRequirement::NotRequired })
 }
 
 /// Divide argumentos con reglas al estilo de Windows: espacios separan, comillas dobles agrupan,
@@ -350,11 +338,7 @@ mod tests {
         let v = validate(&i).unwrap();
         assert_eq!(
             v.launch,
-            LaunchSpec::Executable {
-                path,
-                args: vec!["-windowed".into(), "--profile".into(), "Jugador 1".into()],
-                working_dir: None
-            }
+            LaunchSpec::Executable { path, args: vec!["-windowed".into(), "--profile".into(), "Jugador 1".into()], working_dir: None }
         );
         assert_eq!(v.needs_launcher, LauncherRequirement::NotRequired);
     }
@@ -390,18 +374,9 @@ mod tests {
 
     #[test]
     fn uri_rules() {
-        assert!(matches!(
-            validate(&input("Steam", "steam://rungameid/10")).unwrap().launch,
-            LaunchSpec::Uri { .. }
-        ));
-        assert_eq!(
-            validate(&input("x", "file:///C:/Windows/System32/calc.exe")),
-            Err(CustomError::BlockedScheme("file".into()))
-        );
-        assert_eq!(
-            validate(&input("x", "myemu://start")),
-            Err(CustomError::UnknownSchemeNotConfirmed("myemu".into()))
-        );
+        assert!(matches!(validate(&input("Steam", "steam://rungameid/10")).unwrap().launch, LaunchSpec::Uri { .. }));
+        assert_eq!(validate(&input("x", "file:///C:/Windows/System32/calc.exe")), Err(CustomError::BlockedScheme("file".into())));
+        assert_eq!(validate(&input("x", "myemu://start")), Err(CustomError::UnknownSchemeNotConfirmed("myemu".into())));
         let mut i = input("x", "myemu://start");
         i.confirm_uri = true;
         assert!(validate(&i).is_ok());

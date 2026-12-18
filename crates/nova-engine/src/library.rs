@@ -127,7 +127,18 @@ impl AccountStatus {
             SourceKind::Epic => ("Caché del Epic Games Launcher de este PC", false),
             _ => ("", false),
         };
-        Self { source, state, detail: detail.into(), count: None, synced_at: None, origin: origin.into(), account: None, key_hint: None, verified, family: None }
+        Self {
+            source,
+            state,
+            detail: detail.into(),
+            count: None,
+            synced_at: None,
+            origin: origin.into(),
+            account: None,
+            key_hint: None,
+            verified,
+            family: None,
+        }
     }
 }
 
@@ -337,7 +348,11 @@ impl Engine {
             })
         });
         let mut st = match res {
-            Ok(()) => AccountStatus::new(source, AccountState::Synced, format!("{} juegos según el Epic Games Launcher de este PC (no confirmado con la cuenta de Epic).", lib.games.len())),
+            Ok(()) => AccountStatus::new(
+                source,
+                AccountState::Synced,
+                format!("{} juegos según el Epic Games Launcher de este PC (no confirmado con la cuenta de Epic).", lib.games.len()),
+            ),
             Err(e) => AccountStatus::new(source, AccountState::Error, format!("No se pudo guardar la biblioteca: {}", e.message)),
         };
         st.count = Some(lib.games.len());
@@ -386,7 +401,8 @@ impl Engine {
         let _ = self.with_db(|db| db.settings().delete(&status_key(SourceKind::Steam)));
         let n = self.with_db(|db| {
             let l = db.library();
-            Ok(l.forget_account_library(SourceKind::Steam, OwnershipSource::AccountApi)? + l.forget_account_library(SourceKind::Steam, OwnershipSource::FamilyApi)?)
+            Ok(l.forget_account_library(SourceKind::Steam, OwnershipSource::AccountApi)?
+                + l.forget_account_library(SourceKind::Steam, OwnershipSource::FamilyApi)?)
         })?;
         self.classify_origins();
         tracing::info!(removed = n, "biblioteca de Steam desconectada: clave borrada del almacén seguro");
@@ -485,7 +501,17 @@ impl Engine {
         // Steam Families: independiente de la privacidad del perfil; no tiene sentido si la clave
         // fue rechazada.
         if st.state != AccountState::AuthError {
-            st.family = Some(self.sync_steam_family(http.as_ref(), &key, &steam_id, cache.as_deref(), force, prev.as_ref().and_then(|p| p.family.as_ref())).await);
+            st.family = Some(
+                self.sync_steam_family(
+                    http.as_ref(),
+                    &key,
+                    &steam_id,
+                    cache.as_deref(),
+                    force,
+                    prev.as_ref().and_then(|p| p.family.as_ref()),
+                )
+                .await,
+            );
         }
         self.classify_origins();
         tracing::info!(state = ?st.state, count = ?st.count, family = ?st.family.as_ref().map(|f| f.state), "sincronización de la biblioteca de Steam");
@@ -547,7 +573,9 @@ impl Engine {
         let group = match http.get(group_url, MAX_API_BYTES).await {
             Err(e) => return keep(FamilyState::Error, format!("No se pudo consultar la familia de Steam ({e}).")),
             Ok((401 | 403 | 404, _)) => return unsupported(),
-            Ok((code, _)) if code >= 400 => return keep(FamilyState::Error, format!("Steam respondió con un error a la consulta de familia (HTTP {code}).")),
+            Ok((code, _)) if code >= 400 => {
+                return keep(FamilyState::Error, format!("Steam respondió con un error a la consulta de familia (HTTP {code})."))
+            }
             Ok((_, body)) => match steam::parse_family_group(&String::from_utf8_lossy(&body)) {
                 Ok(g) => g,
                 Err(_) => return unsupported(),
@@ -559,7 +587,12 @@ impl Engine {
                 if n > 0 {
                     tracing::info!(n, "préstamos de Steam Families ya no disponibles");
                 }
-                return FamilyStatus { state: FamilyState::NotMember, detail: "Tu cuenta no está en ninguna familia de Steam.".into(), count: Some(0), checked_at: ts };
+                return FamilyStatus {
+                    state: FamilyState::NotMember,
+                    detail: "Tu cuenta no está en ninguna familia de Steam.".into(),
+                    count: Some(0),
+                    checked_at: ts,
+                };
             }
             FamilyGroup::NoData => return unsupported(),
             FamilyGroup::Member { group_id } => group_id,
@@ -570,7 +603,9 @@ impl Engine {
         let apps = match http.get(apps_url, MAX_API_BYTES).await {
             Err(e) => return keep(FamilyState::Error, format!("No se pudo leer la biblioteca familiar ({e}).")),
             Ok((401 | 403 | 404, _)) => return unsupported(),
-            Ok((code, _)) if code >= 400 => return keep(FamilyState::Error, format!("Steam respondió con un error a la biblioteca familiar (HTTP {code}).")),
+            Ok((code, _)) if code >= 400 => {
+                return keep(FamilyState::Error, format!("Steam respondió con un error a la biblioteca familiar (HTTP {code})."))
+            }
             Ok((_, body)) => match steam::parse_shared_library(&String::from_utf8_lossy(&body), steam_id, cache) {
                 Ok(a) => a,
                 Err(OwnedGamesError::Private) => return unsupported(),
@@ -589,7 +624,12 @@ impl Engine {
             })
         });
         match res {
-            Ok(()) => FamilyStatus { state: FamilyState::Synced, detail: format!("{} juegos prestados por tu familia de Steam.", apps.len()), count: Some(apps.len()), checked_at: ts },
+            Ok(()) => FamilyStatus {
+                state: FamilyState::Synced,
+                detail: format!("{} juegos prestados por tu familia de Steam.", apps.len()),
+                count: Some(apps.len()),
+                checked_at: ts,
+            },
             Err(e) => keep(FamilyState::Error, format!("No se pudo guardar la biblioteca familiar: {}", e.message)),
         }
     }
@@ -633,7 +673,10 @@ impl Engine {
         let (uri, client) = match g.source {
             SourceKind::Steam => {
                 if self.provider_root(SourceKind::Steam).is_none() {
-                    return Err(ApiError::new("CLIENT_MISSING", "Steam no está instalado en este PC. Instálalo desde store.steampowered.com para poder instalar este juego."));
+                    return Err(ApiError::new(
+                        "CLIENT_MISSING",
+                        "Steam no está instalado en este PC. Instálalo desde store.steampowered.com para poder instalar este juego.",
+                    ));
                 }
                 let uri = steam::install_uri(&sid).ok_or_else(|| ApiError::new("INVALID_INPUT", "Identificador de Steam no válido."))?;
                 (uri, "Steam")
@@ -647,7 +690,9 @@ impl Engine {
                 // documenta una acción de instalación directa).
                 let uri = nova_providers::epic::app_uri(&m("namespace"), &m("catalog_item_id"), &m("app_name"), "launch")
                     .map(|u| u.replace("&silent=true", ""))
-                    .ok_or_else(|| ApiError::new("INVALID_INPUT", "Faltan los identificadores de Epic de este juego. Actualiza la biblioteca."))?;
+                    .ok_or_else(|| {
+                        ApiError::new("INVALID_INPUT", "Faltan los identificadores de Epic de este juego. Actualiza la biblioteca.")
+                    })?;
                 (uri, "Epic Games Launcher")
             }
             _ => return Err(ApiError::new("UNSUPPORTED", "Este proveedor no permite instalar desde NOVA.")),

@@ -113,7 +113,8 @@ pub fn scan_data(data: &Path) -> ScanOutput {
     let mut installed: HashSet<String> = HashSet::new();
     let manifests = data.join("Manifests");
     if let Ok(rd) = fs::read_dir(&manifests) {
-        let mut files: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("item"))).collect();
+        let mut files: Vec<PathBuf> =
+            rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("item"))).collect();
         files.sort();
         for f in files {
             match parse_item(&f, &catalog_items) {
@@ -156,7 +157,11 @@ fn parse_item(file: &Path, catalog: &[CatalogGame]) -> Result<Option<DetectedGam
     if !main.is_empty() && !main.eq_ignore_ascii_case(&app) {
         return Ok(None);
     }
-    let cats: Vec<String> = v.get("AppCategories").and_then(|c| c.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_lowercase)).collect()).unwrap_or_default();
+    let cats: Vec<String> = v
+        .get("AppCategories")
+        .and_then(|c| c.as_array())
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_lowercase)).collect())
+        .unwrap_or_default();
     if !cats.is_empty() && !cats.iter().any(|c| c == "games") {
         return Ok(None); // herramientas (Unreal Engine, Twinmotion…)
     }
@@ -287,7 +292,11 @@ pub fn read_catalog(file: &Path) -> Result<Vec<CatalogGame>, CatalogError> {
             .and_then(|c| c.as_array())
             .map(|a| a.iter().filter_map(|c| c.get("path").and_then(|p| p.as_str()).map(str::to_owned)).collect())
             .unwrap_or_default();
-        if !(cats.contains("games") && cats.contains("applications")) || cats.contains("testing") || cats.contains("hidden") || cats.contains("addons") {
+        if !(cats.contains("games") && cats.contains("applications"))
+            || cats.contains("testing")
+            || cats.contains("hidden")
+            || cats.contains("addons")
+        {
             continue;
         }
         // Contenido adicional de otro juego (si la caché lo indica: `mainGameItem` con un id; la
@@ -299,9 +308,8 @@ pub fn read_catalog(file: &Path) -> Result<Vec<CatalogGame>, CatalogError> {
             .get("releaseInfo")
             .and_then(|r| r.as_array())
             .and_then(|rs| {
-                rs.iter().find(|r| {
-                    r.get("platform").and_then(|p| p.as_array()).is_some_and(|p| p.iter().any(|x| x.as_str() == Some("Windows")))
-                })
+                rs.iter()
+                    .find(|r| r.get("platform").and_then(|p| p.as_array()).is_some_and(|p| p.iter().any(|x| x.as_str() == Some("Windows"))))
             })
             .and_then(|r| r.get("appId"))
             .and_then(|a| a.as_str())
@@ -322,7 +330,9 @@ pub fn read_catalog(file: &Path) -> Result<Vec<CatalogGame>, CatalogError> {
                     .collect()
             })
             .unwrap_or_default();
-        let attr = |k: &str| it.get("customAttributes").and_then(|c| c.get(k)).and_then(|x| x.get("value")).and_then(|x| x.as_str()).map(str::to_owned);
+        let attr = |k: &str| {
+            it.get("customAttributes").and_then(|c| c.get(k)).and_then(|x| x.get("value")).and_then(|x| x.as_str()).map(str::to_owned)
+        };
         out.push(CatalogGame {
             title: s("title"),
             namespace: s("namespace"),
@@ -444,11 +454,46 @@ mod tests {
                 loc = serde_json::to_string(&loc.display().to_string()).unwrap()
             )
         };
-        fs::write(data.join("Manifests/A.item"), item("Fortnite", "Fortnite", "fn", "4fe75bbc5a674f4f9b356b5c90567da5", &fortnite_dir, false, "\"games\",\"applications\"", "")).unwrap();
-        fs::write(data.join("Manifests/B.item"), item("Rocket League®", "Sugar", "9773aa1aa54f4f7b80e44bef04986cea", "530145df28a24424923f5828cc9031a1", &t.path().join("no/existe"), false, "\"public\",\"games\",\"applications\"", "")).unwrap();
-        fs::write(data.join("Manifests/C.item"), item("Mapa DLC", "SugarDLC", "9773aa1aa54f4f7b80e44bef04986cea", "dlc1", &fortnite_dir, false, "\"games\"", "Sugar")).unwrap();
-        fs::write(data.join("Manifests/D.item"), item("Unreal Engine", "UE_5.4", "ue", "ueid", &fortnite_dir, false, "\"engines\"", "")).unwrap();
-        fs::write(data.join("Manifests/E.item"), item("Sifu", "d36336f190094951873ed6138ac208d8", "b7b42e2078524ab386a8b2a9856ef557", "sifu1", &t.path().join("Sifu"), true, "\"games\",\"applications\"", "")).unwrap();
+        fs::write(
+            data.join("Manifests/A.item"),
+            item("Fortnite", "Fortnite", "fn", "4fe75bbc5a674f4f9b356b5c90567da5", &fortnite_dir, false, "\"games\",\"applications\"", ""),
+        )
+        .unwrap();
+        fs::write(
+            data.join("Manifests/B.item"),
+            item(
+                "Rocket League®",
+                "Sugar",
+                "9773aa1aa54f4f7b80e44bef04986cea",
+                "530145df28a24424923f5828cc9031a1",
+                &t.path().join("no/existe"),
+                false,
+                "\"public\",\"games\",\"applications\"",
+                "",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            data.join("Manifests/C.item"),
+            item("Mapa DLC", "SugarDLC", "9773aa1aa54f4f7b80e44bef04986cea", "dlc1", &fortnite_dir, false, "\"games\"", "Sugar"),
+        )
+        .unwrap();
+        fs::write(data.join("Manifests/D.item"), item("Unreal Engine", "UE_5.4", "ue", "ueid", &fortnite_dir, false, "\"engines\"", ""))
+            .unwrap();
+        fs::write(
+            data.join("Manifests/E.item"),
+            item(
+                "Sifu",
+                "d36336f190094951873ed6138ac208d8",
+                "b7b42e2078524ab386a8b2a9856ef557",
+                "sifu1",
+                &t.path().join("Sifu"),
+                true,
+                "\"games\",\"applications\"",
+                "",
+            ),
+        )
+        .unwrap();
         fs::write(data.join("Manifests/F.item"), "{ roto").unwrap();
         let cat = |id: &str, ns: &str, title: &str, cats: &[&str], app: &str, platforms: &[&str]| {
             serde_json::json!({
@@ -464,8 +509,22 @@ mod tests {
         };
         let list = serde_json::json!([
             cat("4fe75bbc5a674f4f9b356b5c90567da5", "fn", "Fortnite", &["games", "applications"], "Fortnite", &["Windows"]),
-            cat("530145df28a24424923f5828cc9031a1", "9773aa1aa54f4f7b80e44bef04986cea", "Rocket League?", &["public", "games", "applications"], "Sugar", &["Windows"]),
-            cat("0584", "0584d2013f0149a791e7b9bad0eec102", "Grand Theft Auto V", &["public", "games", "applications"], "9d2d0eb64d5c44529cece33fe2a46482", &["Windows"]),
+            cat(
+                "530145df28a24424923f5828cc9031a1",
+                "9773aa1aa54f4f7b80e44bef04986cea",
+                "Rocket League?",
+                &["public", "games", "applications"],
+                "Sugar",
+                &["Windows"]
+            ),
+            cat(
+                "0584",
+                "0584d2013f0149a791e7b9bad0eec102",
+                "Grand Theft Auto V",
+                &["public", "games", "applications"],
+                "9d2d0eb64d5c44529cece33fe2a46482",
+                &["Windows"]
+            ),
             cat("civ6", "civ", "Sid Meier's Civilization VI", &["public", "games", "applications"], "Kinglet", &["Windows", "Mac"]),
             cat("civ6b", "civ", "Sid Meier's Civilization VI", &["public", "games", "applications"], "Kinglet", &["Windows"]),
             cat("side", "ss", "Rocket League Sideswipe", &["games", "applications"], "SideswipeMobile", &["Android", "iOS"]),
@@ -496,7 +555,12 @@ mod tests {
         );
         let f = &out.games[0];
         assert_eq!(f.source_id, "Fortnite");
-        assert_eq!(f.launch, LaunchSpec::Uri { uri: "com.epicgames.launcher://apps/fn%3A4fe75bbc5a674f4f9b356b5c90567da5%3AFortnite?action=launch&silent=true".into() });
+        assert_eq!(
+            f.launch,
+            LaunchSpec::Uri {
+                uri: "com.epicgames.launcher://apps/fn%3A4fe75bbc5a674f4f9b356b5c90567da5%3AFortnite?action=launch&silent=true".into()
+            }
+        );
         assert_eq!(f.meta["cover_url"], "https://cdn1.epicgames.com/4fe75bbc5a674f4f9b356b5c90567da5/tall.jpg");
         assert_eq!(f.owned_via, OwnershipSource::LocalInstall);
         assert_eq!(out.warnings.len(), 1, "manifiesto roto: aviso, no error: {:?}", out.warnings);

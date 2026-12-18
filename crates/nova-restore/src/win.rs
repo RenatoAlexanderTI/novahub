@@ -347,9 +347,7 @@ fn is_elevated(pid: u32) -> bool {
     let mut elevated: u32 = 0;
     let mut ret = 0u32;
     // SAFETY: TOKEN_ELEVATION es un u32.
-    let ok = unsafe {
-        GetTokenInformation(token.0, TOKEN_ELEVATION_CLASS, (&mut elevated as *mut u32).cast(), 4, &mut ret)
-    };
+    let ok = unsafe { GetTokenInformation(token.0, TOKEN_ELEVATION_CLASS, (&mut elevated as *mut u32).cast(), 4, &mut ret) };
     ok != 0 && elevated != 0
 }
 
@@ -395,9 +393,7 @@ fn system_threads() -> Option<HashMap<u32, ThreadCounts>> {
         buf = vec![0u64; (size as usize).div_ceil(8)];
         let mut ret = 0u32;
         // SAFETY: `buf` tiene al menos `size` bytes y alineación de 8.
-        let status = unsafe {
-            NtQuerySystemInformation(SYSTEM_PROCESS_INFORMATION, buf.as_mut_ptr().cast(), size, &mut ret)
-        };
+        let status = unsafe { NtQuerySystemInformation(SYSTEM_PROCESS_INFORMATION, buf.as_mut_ptr().cast(), size, &mut ret) };
         if status == STATUS_INFO_LENGTH_MISMATCH {
             size = ret.max(size) + (64 << 10);
             if size > (64 << 20) {
@@ -531,21 +527,27 @@ impl ProcessPlatform for WindowsPlatform {
         let h = open_verified(PROCESS_SUSPEND_RESUME, id)?;
         // SAFETY: handle verificado con PROCESS_SUSPEND_RESUME.
         let st = unsafe { NtSuspendProcess(h.0) };
-        if st >= 0 { Ok(()) } else { Err(OpError::Failed(format!("NtSuspendProcess devolvió 0x{:08X}", st as u32))) }
+        if st >= 0 {
+            Ok(())
+        } else {
+            Err(OpError::Failed(format!("NtSuspendProcess devolvió 0x{:08X}", st as u32)))
+        }
     }
 
     fn resume(&self, id: &ProcId) -> Result<(), OpError> {
         let h = open_verified(PROCESS_SUSPEND_RESUME, id)?;
         // SAFETY: handle verificado con PROCESS_SUSPEND_RESUME.
         let st = unsafe { NtResumeProcess(h.0) };
-        if st >= 0 { Ok(()) } else { Err(OpError::Failed(format!("NtResumeProcess devolvió 0x{:08X}", st as u32))) }
+        if st >= 0 {
+            Ok(())
+        } else {
+            Err(OpError::Failed(format!("NtResumeProcess devolvió 0x{:08X}", st as u32)))
+        }
     }
 
     fn threads(&self, pids: &[u32]) -> HashMap<u32, ThreadCounts> {
         // Si el formato no es el esperado se devuelve vacío: la verificación falla y se hace rollback.
-        system_threads()
-            .map(|all| all.into_iter().filter(|(p, _)| pids.contains(p)).collect())
-            .unwrap_or_default()
+        system_threads().map(|all| all.into_iter().filter(|(p, _)| pids.contains(p)).collect()).unwrap_or_default()
     }
 
     fn memory(&self, pid: u32) -> Option<MemCounters> {
@@ -784,12 +786,7 @@ impl ProcessPlatform for WindowsPlatform {
             if fg != 0 {
                 GetWindowThreadProcessId(fg, &mut fg_pid);
             }
-            FocusAttempt {
-                accepted,
-                error,
-                foreground: (fg != 0).then_some(fg),
-                foreground_pid: (fg_pid != 0).then_some(fg_pid),
-            }
+            FocusAttempt { accepted, error, foreground: (fg != 0).then_some(fg), foreground_pid: (fg_pid != 0).then_some(fg_pid) }
         }
     }
 }

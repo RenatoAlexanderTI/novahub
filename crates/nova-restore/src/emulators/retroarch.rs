@@ -31,10 +31,40 @@ pub struct RetroArch;
 
 /// Opciones que llevan un valor a continuación.
 const VALUE_FLAGS: &[&str] = &[
-    "-L", "--libretro", "-c", "--config", "--appendconfig", "-S", "--savestate", "-s", "--save", "-e",
-    "--entryslot", "--subsystem", "-N", "--nodevice", "-A", "--dualanalog", "-d", "--device", "-P",
-    "--bsvplay", "-R", "--bsvrecord", "-r", "--record", "--size", "--max-frames", "--nick", "--port",
-    "--host", "--connect", "-M", "--sram-mode", "--set-shader", "--command",
+    "-L",
+    "--libretro",
+    "-c",
+    "--config",
+    "--appendconfig",
+    "-S",
+    "--savestate",
+    "-s",
+    "--save",
+    "-e",
+    "--entryslot",
+    "--subsystem",
+    "-N",
+    "--nodevice",
+    "-A",
+    "--dualanalog",
+    "-d",
+    "--device",
+    "-P",
+    "--bsvplay",
+    "-R",
+    "--bsvrecord",
+    "-r",
+    "--record",
+    "--size",
+    "--max-frames",
+    "--nick",
+    "--port",
+    "--host",
+    "--connect",
+    "-M",
+    "--sram-mode",
+    "--set-shader",
+    "--command",
 ];
 /// Opciones de estado que NOVA controla y quita de los argumentos originales.
 const STATE_FLAGS: &[&str] = &["-S", "--savestate", "-e", "--entryslot", "--appendconfig", "--log-file"];
@@ -337,8 +367,7 @@ impl EmulatorAdapter for RetroArch {
     }
 
     fn save_state(&self, p: &EmuProfile, state_dir: &Path, timeout: Duration) -> Result<SavedState, String> {
-        let status = send(p.command_port, "GET_STATUS", true)?
-            .ok_or("RetroArch no responde a los comandos de red. ¿Están activados?")?;
+        let status = send(p.command_port, "GET_STATUS", true)?.ok_or("RetroArch no responde a los comandos de red. ¿Están activados?")?;
         if !(status.contains("PLAYING") || status.contains("PAUSED")) {
             return Err(format!("RetroArch no tiene un juego en curso ({status})."));
         }
@@ -423,7 +452,16 @@ mod tests {
         fs::write(&cfg, "network_cmd_enable = \"true\"\nnetwork_cmd_port = \"55400\"\n").unwrap();
         let launch = LaunchSpec::Executable {
             path: dir.path().join("retroarch.exe").display().to_string(),
-            args: vec!["-L".into(), "cores/nestopia.dll".into(), "-e".into(), "3".into(), "--savestate=/x".into(), "--appendconfig".into(), "mine.cfg".into(), "D:/roms/game.nes".into()],
+            args: vec![
+                "-L".into(),
+                "cores/nestopia.dll".into(),
+                "-e".into(),
+                "3".into(),
+                "--savestate=/x".into(),
+                "--appendconfig".into(),
+                "mine.cfg".into(),
+                "D:/roms/game.nes".into(),
+            ],
             working_dir: None,
         };
         let p = RetroArch.detect(&launch).unwrap();
@@ -459,7 +497,11 @@ mod tests {
         fs::create_dir_all(root.join("info")).unwrap();
         fs::write(root.join("cores/nestopia_libretro.dll"), b"x").unwrap();
         fs::write(root.join("game.nes"), b"x").unwrap();
-        fs::write(root.join("retroarch.cfg"), "network_cmd_enable = \"true\"\nlibretro_directory = \":\\cores\"\nlibretro_info_path = \":\\info\"\n").unwrap();
+        fs::write(
+            root.join("retroarch.cfg"),
+            "network_cmd_enable = \"true\"\nlibretro_directory = \":\\cores\"\nlibretro_info_path = \":\\info\"\n",
+        )
+        .unwrap();
         let launch = LaunchSpec::Executable {
             path: root.join("retroarch.exe").display().to_string(),
             args: vec!["-L".into(), "cores/nestopia_libretro.dll".into(), root.join("game.nes").display().to_string()],
@@ -475,7 +517,8 @@ mod tests {
 
     #[test]
     fn load_confirmation_from_log() {
-        let log = "[INFO] [State]: Saving state \"/s/Core/g.state1\", 10 bytes.\n[INFO] [State]: Loading state \"/s/Core/g.state1\", 10 bytes.\n";
+        let log =
+            "[INFO] [State]: Saving state \"/s/Core/g.state1\", 10 bytes.\n[INFO] [State]: Loading state \"/s/Core/g.state1\", 10 bytes.\n";
         assert_eq!(log_confirms_load(log, "g.state1"), Some(true));
         assert_eq!(log_confirms_load("[INFO] [State]: Saving state \"/s/g.state1\"", "g.state1"), None);
         assert_eq!(log_confirms_load("[ERROR] [State]: Failed to load state \"/s/g.state1\"", "g.state1"), Some(false));

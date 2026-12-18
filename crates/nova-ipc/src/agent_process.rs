@@ -104,9 +104,7 @@ impl AgentSupervisor {
         }
         let path = locate()?;
         let mut cmd = Command::new(&path);
-        cmd.stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
+        cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -114,9 +112,7 @@ impl AgentSupervisor {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             cmd.creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW);
         }
-        let child = cmd
-            .spawn()
-            .map_err(|e| IpcError::Unavailable(format!("no se pudo iniciar {}: {e}", path.display())))?;
+        let child = cmd.spawn().map_err(|e| IpcError::Unavailable(format!("no se pudo iniciar {}: {e}", path.display())))?;
         let pid = child.id();
         *guard = Some(child);
         Ok(pid)

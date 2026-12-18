@@ -2,8 +2,8 @@
 
 use serde::Serialize;
 
-use crate::admission::{self, AdmissionInput, Candidate, Capacity, SuspendedLoad};
 pub use crate::admission::MIN_COMMIT_HEADROOM;
+use crate::admission::{self, AdmissionInput, Candidate, Capacity, SuspendedLoad};
 use crate::platform::Access;
 
 /// Motivo de bloqueo, con código estable y mensaje para el usuario.
@@ -121,7 +121,10 @@ pub fn evaluate(i: &PreflightInput) -> Result<(), Block> {
         return Err(Block::new("NO_PROCESS", format!("No se encontró el proceso de {}.", i.game_name)));
     }
     if let Some(n) = i.tree_names.iter().find(|n| crate::tree::is_critical(n)) {
-        return Err(Block::new("SYSTEM_PROCESS", format!("El árbol de {} incluye un proceso del sistema ({n}); NOVA no lo suspende.", i.game_name)));
+        return Err(Block::new(
+            "SYSTEM_PROCESS",
+            format!("El árbol de {} incluye un proceso del sistema ({n}); NOVA no lo suspende.", i.game_name),
+        ));
     }
     if i.tree_size > MAX_TREE {
         return Err(Block::new("TREE_TOO_LARGE", format!("{} tiene demasiados procesos para suspenderlo con seguridad.", i.game_name)));
@@ -136,10 +139,19 @@ pub fn evaluate(i: &PreflightInput) -> Result<(), Block> {
                 ))
             }
             Access::Protected(d) => {
-                return Err(Block::new("PROTECTED", format!("{} incluye un proceso protegido por Windows (PID {pid}: {d}). NOVA no suspende procesos protegidos.", i.game_name)))
+                return Err(Block::new(
+                    "PROTECTED",
+                    format!(
+                        "{} incluye un proceso protegido por Windows (PID {pid}: {d}). NOVA no suspende procesos protegidos.",
+                        i.game_name
+                    ),
+                ))
             }
             Access::Denied(d) => {
-                return Err(Block::new("ACCESS_DENIED", format!("Windows no permite suspender un proceso de {} (PID {pid}): {d}", i.game_name)))
+                return Err(Block::new(
+                    "ACCESS_DENIED",
+                    format!("Windows no permite suspender un proceso de {} (PID {pid}): {d}", i.game_name),
+                ))
             }
             Access::Gone => return Err(Block::new("GONE", format!("{} se cerró.", i.game_name))),
         }

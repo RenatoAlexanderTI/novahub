@@ -227,7 +227,8 @@ pub fn assess(h: &History) -> Assessment {
     }
     for (sig, list) in by_sig {
         let first = list[0].at;
-        let succeeded_after = active.iter().any(|a| a.at >= first && matches!(a.outcome, Outcome::Suspended | Outcome::SuspendedKernelWait));
+        let succeeded_after =
+            active.iter().any(|a| a.at >= first && matches!(a.outcome, Outcome::Suspended | Outcome::SuspendedKernelWait));
         let launches: std::collections::HashSet<_> = list.iter().map(|a| a.session.clone()).collect();
         if !succeeded_after && list.len() >= CONFIRM_SAME_SIGNATURE && launches.len() >= CONFIRM_MIN_LAUNCHES {
             confirmed = Some((sig, list.len(), launches.len(), list[list.len() - 1].cause.clone()));
