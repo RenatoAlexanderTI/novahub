@@ -219,8 +219,8 @@ Errores nuevos: `PROTOCOL_MISMATCH` (capa nativa), `CONFIRM_HIBERNATE` (pide con
 | Prueba | Resultado en este ciclo |
 |---|---|
 | `cargo fmt --all --check` | correcto |
-| `cargo test --workspace --exclude nova-hub` (Linux, procesos reales) | 224 correctas, 0 fallos (local) |
-| CI `windows` en Windows Server 2025 (MSVC): `clippy -D warnings` + `cargo test --workspace --exclude nova-hub` | 198 correctas, 0 fallos; incluye las reglas de «Hibernar», recuperación, almacén de checkpoints, servicio de sistema y la ida y vuelta por el **named pipe real con su DACL** (el propio usuario conecta; el PID del cliente lo verifica Windows) |
+| `cargo test --workspace --exclude nova-hub` (Linux, procesos reales) | 224 correctas, 0 fallos (local y CI ubuntu-26.04) |
+| CI `windows` en Windows Server 2025 (MSVC): `clippy -D warnings` + `cargo test --workspace --exclude nova-hub` | 208 correctas, 0 fallos; incluye el adaptador PCSX2 y PINE por TCP (como en Windows real), las reglas de «Hibernar», recuperación, almacén de checkpoints, servicio de sistema y la ida y vuelta por el **named pipe real con su DACL** (el propio usuario conecta; el PID del cliente lo verifica Windows) |
 | `cargo clippy --workspace --exclude nova-hub --all-targets -- -D warnings` | 0 avisos |
 | `RUSTFLAGS=--cfg nova_check_windows cargo clippy …` | 0 avisos |
 | `cargo clippy --workspace --target x86_64-pc-windows-gnu -- -D warnings` (incluye Tauri) | 0 avisos |
@@ -258,7 +258,7 @@ de juego (rollback).
    otro usuario **no** puede y que nova-devbridge sí.
 7. `AllowSetForegroundWindow` restringido: el Switcher y la vuelta al juego siguen cogiendo el foco.
 8. Sustitución del agente por versión de protocolo distinta.
-9. ~~Pruebas del workspace en Windows MSVC~~: hechas en la CI (198/198).
+9. ~~Pruebas del workspace en Windows MSVC~~: hechas en la CI (208/208).
 10. Botón «Hibernar»: `IsPwrHibernateAllowed` con la hibernación activada y desactivada; hibernación
     real con una cuenta estándar (privilegio `SeShutdownPrivilege`); sesiones QR1 conservadas y
     comprobadas al volver (diario `HIBERNATE_REQUESTED` → suspensión → reanudación); juego D3D
