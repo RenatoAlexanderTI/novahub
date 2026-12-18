@@ -425,6 +425,7 @@ impl Engine {
             }
             Request::QrSetMaxSuspended { value } => self.set_max_native(value),
             Request::QrSetDeep { enabled } => self.set_deep(enabled),
+            Request::QrSetResourceProfile { profile } => self.set_resource_profile(&profile),
             Request::SwitcherConfig => self.switcher_config(),
             Request::SwitcherSetHotkey { accelerator } => self.set_switcher_hotkey(&accelerator),
             Request::PadComboConfig => self.pad_combo_config(),

@@ -126,6 +126,11 @@ pub enum Request {
     QrSetDeep {
         enabled: bool,
     },
+    /// Perfil de recursos: `BALANCED`, `PERFORMANCE` (más margen para el juego activo) o
+    /// `CAPACITY` (más juegos suspendidos; nunca menos de 1 GB de margen).
+    QrSetResourceProfile {
+        profile: String,
+    },
     /// Atajo del Switcher: combinación, si está registrado y por qué no.
     SwitcherConfig,
     /// Cambia el atajo (`Ctrl+Alt+Space`). Comprueba reservas y conflictos antes de guardar.

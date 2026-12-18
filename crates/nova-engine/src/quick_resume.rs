@@ -86,6 +86,8 @@ const TREND_WINDOW: Duration = Duration::from_secs(180);
 pub const SETTING_MAX_NATIVE: &str = "qr.max_native_suspended";
 /// Suspensión profunda (recortar el working set tras congelar). Por defecto activada.
 pub const SETTING_DEEP: &str = "qr.deep";
+/// Perfil de recursos (`BALANCED`, `PERFORMANCE`, `CAPACITY`). Ver `admission::ResourceProfile`.
+pub const SETTING_PROFILE: &str = "qr.resource_profile";
 /// Tiempo máximo para comprobar que un juego reanudado vuelve a estar operativo.
 const OPERATIONAL_TIMEOUT: Duration = Duration::from_secs(6);
 fn setting_peak(game: &GameId) -> String {
@@ -1137,6 +1139,7 @@ impl Engine {
             reserve_basis: "reserva de política (juego aún no elegido)".into(),
             trend_per_min: self.commit_trend_per_min(),
             suspended: self.suspended_loads(None),
+            profile: self.resource_profile(),
         });
         let nova_commit: Option<u64> = {
             // Consumo propio de NOVA (agente + interfaz), solo informativo: ya está dentro del
@@ -1160,7 +1163,8 @@ impl Engine {
                 "ceiling": preflight::AUTO_CEILING,
                 "deep": self.deep_suspend(),
                 "commit_headroom_bytes": headroom,
-                "safety_margin_bytes": preflight::MIN_COMMIT_HEADROOM,
+                "safety_margin_bytes": self.resource_profile().safety_margin(),
+                "profile": self.resource_profile().key(),
                 "default_launch_reserve_bytes": preflight::DEFAULT_LAUNCH_RESERVE,
             },
             "suspended_totals": {
@@ -1496,6 +1500,7 @@ impl Engine {
         let max = self.max_native_suspended();
         let (launch_reserve, reserve_basis) = self.launch_reserve(next, freeing.is_some());
         let deep = self.deep_suspend();
+        let profile = self.resource_profile();
         let user_blocked =
             s.game_id.as_ref().is_some_and(|g| matches!(self.with_db(|db| db.settings().get(&setting_never(g))), Ok(Some(_))));
         let (p, probe, root) = (Arc::clone(&self.platform), s.clone(), self.dirs.root.clone());
@@ -1548,6 +1553,7 @@ impl Engine {
                 trend_per_min: trend,
                 suspended,
                 user_blocked,
+                profile,
             };
             (tree, input, m, low_ac, base)
         })
@@ -2953,6 +2959,21 @@ impl Engine {
         }
         self.with_db(|db| db.settings().set(SETTING_MAX_NATIVE, &n.to_string()))?;
         Ok(json!({ "max_native_suspended": self.max_native_suspended() }))
+    }
+
+    pub(crate) fn resource_profile(&self) -> admission::ResourceProfile {
+        self.with_db(|db| db.settings().get(SETTING_PROFILE))
+            .ok()
+            .flatten()
+            .and_then(|v| admission::ResourceProfile::from_key(&v))
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn set_resource_profile(&self, profile: &str) -> ApiResult {
+        let p = admission::ResourceProfile::from_key(profile)
+            .ok_or_else(|| ApiError::new("INVALID_INPUT", format!("Perfil de recursos desconocido: {profile}")))?;
+        self.with_db(|db| db.settings().set(SETTING_PROFILE, p.key()))?;
+        Ok(json!({ "profile": p.key(), "safety_margin_bytes": p.safety_margin() }))
     }
 
     pub(crate) fn set_deep(&self, enabled: bool) -> ApiResult {

@@ -50,6 +50,8 @@ pub struct PreflightInput {
     pub suspended: Vec<SuspendedLoad>,
     /// El usuario marcó el juego como "no suspender".
     pub user_blocked: bool,
+    /// Perfil de recursos (margen exigido).
+    pub profile: crate::admission::ResourceProfile,
 }
 
 impl PreflightInput {
@@ -64,6 +66,7 @@ impl PreflightInput {
             reserve_basis: self.reserve_basis.clone(),
             trend_per_min: self.trend_per_min,
             suspended: self.suspended.clone(),
+            profile: self.profile,
         }
     }
 }
@@ -219,6 +222,7 @@ mod tests {
             suspended: vec![],
             tree_names: vec!["sifu.exe".into(), "crashpad.exe".into()],
             user_blocked: false,
+            profile: Default::default(),
         }
     }
 

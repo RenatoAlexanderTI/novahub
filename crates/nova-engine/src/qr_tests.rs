@@ -766,3 +766,18 @@ async fn reconcile_keeps_live_sessions_even_if_boot_time_differs() {
     assert_eq!(proc_state(pid_a), 'T');
     kill(pid_a);
 }
+
+#[tokio::test]
+async fn resource_profile_is_stored_and_reported() {
+    let t = tempfile::tempdir().unwrap();
+    let e = engine(&t.path().join("data"));
+    let st = e.handle(Request::QuickResumeState).await.unwrap();
+    assert_eq!(st["policy"]["profile"], "BALANCED");
+    let r = e.handle(Request::QrSetResourceProfile { profile: "PERFORMANCE".into() }).await.unwrap();
+    assert_eq!(r["safety_margin_bytes"], 3u64 * 1024 * 1024 * 1024);
+    let st = e.handle(Request::QuickResumeState).await.unwrap();
+    assert_eq!(st["policy"]["profile"], "PERFORMANCE");
+    assert_eq!(st["policy"]["safety_margin_bytes"], 3u64 * 1024 * 1024 * 1024);
+    let bad = e.handle(Request::QrSetResourceProfile { profile: "TURBO".into() }).await.unwrap_err();
+    assert_eq!(bad.code, "INVALID_INPUT");
+}
