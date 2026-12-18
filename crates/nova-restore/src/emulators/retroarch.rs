@@ -375,11 +375,19 @@ impl EmulatorAdapter for RetroArch {
         }
         let since = SystemTime::now() - Duration::from_secs(1);
         send(p.command_port, "SAVE_STATE", false)?;
-        let deadline = Instant::now() + timeout;
+        let start = Instant::now();
+        let deadline = start + timeout;
         let mut last: Option<(PathBuf, u64)> = None;
+        // Los comandos van por UDP sin confirmación: si a 1/3 y 2/3 del plazo no ha aparecido
+        // ningún archivo, se repite la orden (guarda en la misma ranura; no duplica nada).
+        let mut resent = 0u32;
         while Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(200));
             let cur = newest_state_since(state_dir, since);
+            if cur.is_none() && resent < 2 && start.elapsed() >= timeout * (resent + 1) / 3 {
+                resent += 1;
+                let _ = send(p.command_port, "SAVE_STATE", false);
+            }
             // Archivo completo: existe, no vacío y mismo tamaño en dos lecturas seguidas.
             if let (Some((p1, s1)), Some((p0, s0))) = (&cur, &last) {
                 if p1 == p0 && s1 == s0 && *s1 > 0 {
