@@ -84,6 +84,8 @@ pub struct Engine {
     /// buena una reanudación externa si se ve en dos pasadas seguidas (una lectura suelta de los
     /// hilos puede pillar uno ejecutando una APC del sistema).
     thaw_seen: Mutex<std::collections::HashSet<SessionId>>,
+    /// Fase de energía y diario de continuidad (QR-S). Ver `recovery`.
+    power: Mutex<recovery::PowerTrack>,
     hotkey: Mutex<Option<Arc<dyn switcher::HotkeyService>>>,
     pad: Mutex<Option<Arc<dyn switcher::PadComboService>>>,
     /// Biblioteca universal (cuentas, instalaciones pedidas, vigilancia de cambios).
@@ -144,6 +146,7 @@ impl Engine {
             cancel_wait: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             close_timeouts: Mutex::new(std::collections::HashSet::new()),
             thaw_seen: Mutex::new(std::collections::HashSet::new()),
+            power: Mutex::new(recovery::PowerTrack::default()),
             hotkey: Mutex::new(None),
             pad: Mutex::new(None),
             library: library::LibraryCtx::default(),
@@ -426,6 +429,7 @@ impl Engine {
             Request::QrResetGameCompat { game_id } => self.reset_game_compat(GameId(game_id)),
             Request::QrGameCompat { game_id } => self.game_compat(GameId(game_id)),
             Request::QrSetNever { game_id, never } => self.set_never_suspend(GameId(game_id), never),
+            Request::PowerState => self.power_state(),
             Request::ArtworkPath { id, kind } => {
                 let p = self.with_db(|db| db.library().artwork_path(&GameId(id), kind))?;
                 Ok(json!(p.filter(|p| Path::new(p).is_file())))
@@ -544,6 +548,7 @@ fn to_patch(p: GamePatchDto) -> GamePatch {
 mod library;
 mod qr_compat;
 mod quick_resume;
+pub mod recovery;
 pub mod secrets;
 mod switcher;
 pub use quick_resume::{hide_windows, plan_hide, recover_window, unhide_windows, SessionView, UnhideReport, WindowOutcome, BACKGROUND_MSG};

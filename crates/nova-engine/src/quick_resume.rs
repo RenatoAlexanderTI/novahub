@@ -368,7 +368,7 @@ fn kernel_pending_of(s: &Session) -> Vec<PendingThread> {
         .collect()
 }
 
-fn proc_ids(s: &Session) -> Vec<ProcId> {
+pub(crate) fn proc_ids(s: &Session) -> Vec<ProcId> {
     s.processes.iter().map(|p| ProcId { pid: p.pid, start: p.start }).collect()
 }
 
@@ -512,7 +512,7 @@ fn alive_pids(p: &dyn ProcessPlatform, s: &Session) -> Vec<u32> {
 
 /// ¿Sigue vivo el proceso principal? Si muere estando suspendido, la sesión está perdida aunque
 /// quede algún proceso auxiliar (reanudarlo solo dejaría restos del juego).
-fn main_alive(p: &dyn ProcessPlatform, s: &Session) -> bool {
+pub(crate) fn main_alive(p: &dyn ProcessPlatform, s: &Session) -> bool {
     main_proc(s).is_some_and(|id| p.alive(&id))
 }
 
@@ -841,12 +841,12 @@ impl Engine {
         Some(v[v.len() / 2])
     }
 
-    fn load_session(&self, id: &SessionId) -> Result<Session, ApiError> {
+    pub(crate) fn load_session(&self, id: &SessionId) -> Result<Session, ApiError> {
         self.with_db(|db| db.sessions().find(id))?.ok_or_else(|| ApiError::new("NOT_FOUND", "Esa sesión de Quick Resume ya no existe."))
     }
 
     /// Guarda la sesión, registra la transición y avisa a la UI.
-    fn store(&self, s: &Session, prev: Option<SessionState>, note: Option<&str>) -> Result<(), ApiError> {
+    pub(crate) fn store(&self, s: &Session, prev: Option<SessionState>, note: Option<&str>) -> Result<(), ApiError> {
         self.with_db(|db| db.sessions().save(s, prev, note, now()))?;
         if prev != Some(s.state) || note.is_some() {
             tracing::info!(session = %s.id, game = %s.game_name, from = ?prev, to = ?s.state, tier = ?s.tier, note, "sesión");
@@ -861,7 +861,7 @@ impl Engine {
         Ok(())
     }
 
-    fn set_state(&self, s: &mut Session, to: SessionState, note: Option<&str>) -> Result<(), ApiError> {
+    pub(crate) fn set_state(&self, s: &mut Session, to: SessionState, note: Option<&str>) -> Result<(), ApiError> {
         let prev = s.state;
         if !prev.can_transition_to(to) {
             tracing::error!(session = %s.id, from = ?prev, to = ?to, "transición de estado inválida rechazada");
@@ -880,7 +880,7 @@ impl Engine {
         self.store(s, Some(prev), note)
     }
 
-    fn fail(&self, s: &mut Session, kind: FailureKind, detail: String) -> Result<(), ApiError> {
+    pub(crate) fn fail(&self, s: &mut Session, kind: FailureKind, detail: String) -> Result<(), ApiError> {
         if !s.state.can_transition_to(SessionState::Failed) {
             return Err(ApiError::new("INVALID_TRANSITION", format!("La sesión de {} ya terminó.", s.game_name)));
         }
@@ -2575,17 +2575,11 @@ impl Engine {
                         self.set_state(&mut s, SessionState::Ended, None)
                     }
                 }
-                (_, SessionState::Suspended) if rebooted => self.fail(
-                    &mut s,
-                    FailureKind::LostReboot,
-                    "Windows se reinició: las sesiones en memoria (QR-1) no sobreviven a un reinicio.".into(),
-                ),
-                (_, SessionState::Suspended) if !main_alive(self.platform.as_ref(), &s) => self.fail(
-                    &mut s,
-                    FailureKind::Lost,
-                    "El juego se cerró mientras estaba suspendido; la sesión no se puede recuperar.".into(),
-                ),
-                (_, SessionState::Suspended) => Ok(()),
+                // La identidad verificada (PID + hora de creación sobre el mismo handle) manda
+                // sobre la heurística del arranque: un proceso vivo con la misma identidad no
+                // puede venir de un arranque anterior (p. ej. tras hibernar, o si el reloj se
+                // ajustó). Ver `recovery::assess_suspended`.
+                (_, SessionState::Suspended) => self.apply_recovery_verdict(&mut s, crate::recovery::Scenario::AgentStart, rebooted),
                 (_, SessionState::Launching) => {
                     s.detail = Some("NOVA se reinició antes de encontrar el proceso del juego.".into());
                     self.set_state(&mut s, SessionState::Ended, None)
@@ -2645,6 +2639,11 @@ impl Engine {
 
     /// Una pasada del vigilante: procesos terminados, archivos de estado y juego en primer plano.
     pub async fn watch_tick(self: &Arc<Self>) {
+        // Transición del sistema en curso o salto de reloj (equipo suspendido): lo atiende el
+        // coordinador de recuperación (`recovery`).
+        if self.power_watch(now()) {
+            return;
+        }
         if !self.has_live_sessions() {
             return;
         }

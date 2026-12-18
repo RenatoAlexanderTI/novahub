@@ -222,8 +222,12 @@ async fn restart_reconciliation_and_reboot_detection() {
     assert!(e.has_live_sessions());
     drop(e);
 
-    // Simula un reinicio de Windows cambiando el arranque registrado (el proceso sigue vivo
-    // aquí, pero tras un reinicio real no existiría): la sesión se marca perdida por reinicio.
+    // Simula un reinicio de Windows: tras un reinicio real el proceso no existe y el arranque
+    // registrado no coincide. (Si el proceso siguiera vivo con la misma identidad, no podría
+    // venir de un arranque anterior y la sesión se conservaría: ver
+    // `reconcile_keeps_live_sessions_even_if_boot_time_differs`.)
+    kill(pid);
+    tokio::time::sleep(Duration::from_millis(200)).await;
     {
         let db = Database::open(&data.join("nova.db")).unwrap();
         let mut sess = db.sessions().find(&SessionId(id.clone())).unwrap().unwrap();
@@ -618,5 +622,114 @@ async fn never_suspend_preference_blocks_suspension() {
 
     e.handle(Request::QrSetNever { game_id: a.clone(), never: false }).await.unwrap();
     assert_eq!(e.handle(Request::QrGameCompat { game_id: a.clone() }).await.unwrap()["never"], false);
+    kill(pid_a);
+}
+
+/// QR-S: Windows suspende/hiberna el equipo con una sesión suspendida y otra en marcha. Al volver,
+/// la suspendida sigue siendo la misma (PID + creación) y se puede reanudar; la que se cerró
+/// durante la suspensión se marca como perdida. Nada se reanuda solo.
+#[tokio::test(flavor = "multi_thread")]
+async fn system_sleep_preserves_sessions_and_reports_losses() {
+    use crate::recovery::PowerSignal;
+    let t = tempfile::tempdir().unwrap();
+    let e = engine(&t.path().join("data"));
+    let a = add_game(&e, t.path(), "alpha").await;
+    let b = add_game(&e, t.path(), "beta").await;
+    e.handle(Request::GameLaunch { id: a.clone() }).await.unwrap();
+    let sa = wait_state(&e, &a, "RUNNING").await;
+    let pid_a = sa["processes"][0]["pid"].as_u64().unwrap();
+    e.handle(Request::SwitchTo { game_id: b.clone(), confirm_qr0: false }).await.unwrap();
+    let sb = wait_state(&e, &b, "RUNNING").await;
+    let pid_b = sb["processes"][0]["pid"].as_u64().unwrap();
+    assert_eq!(session_of(&e, &a).await["state"], "SUSPENDED");
+
+    let r = e.on_power(PowerSignal::Suspending).await;
+    assert_eq!(r["sessions"], 2);
+    assert_eq!(session_of(&e, &a).await["continuity"], "SYSTEM_SUSPENDED");
+    assert_eq!(e.handle(Request::PowerState).await.unwrap()["phase"], "SYSTEM_SUSPENDING");
+    // Durante la transición el vigilante no actúa.
+    e.watch_tick().await;
+    assert_eq!(proc_state(pid_a), 'T');
+
+    // beta se cierra «durante la hibernación».
+    kill(pid_b);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let r = e.on_power(PowerSignal::Resumed).await;
+    assert_eq!(r["scenario"], "SYSTEM_RESUME");
+    assert_eq!((r["preserved"].as_u64(), r["lost"].as_u64()), (Some(1), Some(1)), "{r}");
+
+    let sa = session_of(&e, &a).await;
+    assert_eq!(sa["state"], "SUSPENDED", "no se reanuda sola");
+    assert_eq!(sa["continuity"], "PRESERVED");
+    assert_eq!(proc_state(pid_a), 'T');
+    let beta_id = nova_core::sessions::SessionId(sb["id"].as_str().unwrap().to_string());
+    let beta = e.with_db(|db| db.sessions().get(&beta_id)).unwrap();
+    assert_eq!(beta.state, SessionState::Ended);
+    assert_eq!(beta.continuity, Some(nova_core::sessions::Continuity::Lost));
+
+    let ps = e.handle(Request::PowerState).await.unwrap();
+    assert_eq!(ps["phase"], "NORMAL");
+    let kinds: Vec<&str> = ps["events"].as_array().unwrap().iter().filter_map(|x| x["kind"].as_str()).collect();
+    assert_eq!(&kinds[..3], ["RECONCILED", "SYSTEM_RESUMED", "SYSTEM_SUSPENDING"], "{kinds:?}");
+    assert_eq!(ps["last_recovery"]["preserved"], 1);
+
+    // La sesión conservada se reanuda con el mismo proceso.
+    e.handle(Request::SwitchTo { game_id: a.clone(), confirm_qr0: false }).await.unwrap();
+    let sa = session_of(&e, &a).await;
+    assert_eq!(sa["state"], "RUNNING");
+    assert_eq!(sa["processes"][0]["pid"].as_u64().unwrap(), pid_a);
+    assert_eq!(proc_state(pid_a), 'S');
+    kill(pid_a);
+}
+
+/// QR-S: sin notificación de energía, un salto de reloj entre pasadas del vigilante dispara la
+/// reconciliación (idempotente; la sesión viva se conserva).
+#[tokio::test(flavor = "multi_thread")]
+async fn clock_gap_triggers_reconciliation() {
+    let t = tempfile::tempdir().unwrap();
+    let e = engine(&t.path().join("data"));
+    let a = add_game(&e, t.path(), "alpha").await;
+    e.handle(Request::GameLaunch { id: a.clone() }).await.unwrap();
+    let sa = wait_state(&e, &a, "RUNNING").await;
+    let pid_a = sa["processes"][0]["pid"].as_u64().unwrap();
+    e.handle(Request::SessionSuspend { id: sa["id"].as_str().unwrap().to_string() }).await.unwrap();
+
+    assert!(!e.power_watch(1_000));
+    assert!(!e.power_watch(1_002));
+    assert!(e.power_watch(1_002 + crate::recovery::CLOCK_GAP_SECS), "salto de reloj detectado");
+    for _ in 0..50 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        if e.handle(Request::PowerState).await.unwrap()["last_recovery"].is_object() {
+            break;
+        }
+    }
+    let ps = e.handle(Request::PowerState).await.unwrap();
+    assert_eq!(ps["last_recovery"]["scenario"], "CLOCK_GAP", "{ps}");
+    assert_eq!(session_of(&e, &a).await["state"], "SUSPENDED");
+    assert_eq!(proc_state(pid_a), 'T');
+    kill(pid_a);
+}
+
+/// La identidad verificada manda sobre el instante de arranque: un proceso suspendido que sigue
+/// vivo con la misma identidad no se marca como «perdido por reinicio» aunque el arranque
+/// registrado no coincida (reloj reajustado tras hibernar, Inicio rápido…).
+#[tokio::test(flavor = "multi_thread")]
+async fn reconcile_keeps_live_sessions_even_if_boot_time_differs() {
+    let t = tempfile::tempdir().unwrap();
+    let e = engine(&t.path().join("data"));
+    let a = add_game(&e, t.path(), "alpha").await;
+    e.handle(Request::GameLaunch { id: a.clone() }).await.unwrap();
+    let sa = wait_state(&e, &a, "RUNNING").await;
+    let pid_a = sa["processes"][0]["pid"].as_u64().unwrap();
+    let id = sa["id"].as_str().unwrap().to_string();
+    e.handle(Request::SessionSuspend { id: id.clone() }).await.unwrap();
+    let sid = nova_core::sessions::SessionId(id);
+    let mut s = e.with_db(|db| db.sessions().get(&sid)).unwrap();
+    s.boot_time = s.boot_time.map(|b| b - 100_000);
+    e.with_db(|db| db.sessions().save(&s, Some(s.state), None, now())).unwrap();
+
+    e.reconcile_sessions();
+    assert_eq!(session_of(&e, &a).await["state"], "SUSPENDED");
+    assert_eq!(proc_state(pid_a), 'T');
     kill(pid_a);
 }

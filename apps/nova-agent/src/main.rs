@@ -26,6 +26,8 @@ use tracing_subscriber::{fmt, prelude::*, EnvFilter};
 mod hotkey;
 #[cfg(any(windows, nova_check_windows))]
 mod padcombo;
+#[cfg(any(windows, nova_check_windows))]
+mod power;
 
 /// Interfaces de NOVA conectadas (suscripciones con `ui: true`).
 static UI_CLIENTS: AtomicUsize = AtomicUsize::new(0);
@@ -204,8 +206,12 @@ async fn main() {
     let engine = Engine::new(dirs, db, vec![Arc::new(SteamProvider::new()), Arc::new(EpicProvider::new())]);
     // Sesiones de una ejecución anterior: reinicios de Windows, procesos cerrados, operaciones
     // interrumpidas. Antes de aceptar clientes.
+    engine.journal_agent_start();
     engine.reconcile_sessions();
     engine.start_watchdog();
+    // Suspensión/hibernación de Windows → coordinador de recuperación (QR-S).
+    #[cfg(any(windows, nova_check_windows))]
+    power::start(Arc::clone(&engine));
 
     // Atajo global del Switcher (D5).
     #[cfg(any(windows, nova_check_windows))]

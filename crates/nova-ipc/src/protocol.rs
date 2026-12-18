@@ -150,6 +150,9 @@ pub enum Request {
         game_id: String,
         never: bool,
     },
+    /// Continuidad ante suspensión/hibernación de Windows: fase, configuración de energía,
+    /// último resultado de recuperación, diario y niveles de Quick Resume.
+    PowerState,
     /// Estado de las bibliotecas de las cuentas (Steam, Epic): conexión y última sincronización.
     LibraryAccounts,
     /// Sincroniza la biblioteca de las cuentas (y vuelve a escanear lo instalado). `force`: ignora
@@ -239,6 +242,10 @@ pub enum Event {
     AgentNotice {
         level: String,
         message: String,
+    },
+    /// Cambió la fase de energía (`NORMAL`, `SYSTEM_SUSPENDING`, `RECONCILING`).
+    PowerChanged {
+        phase: String,
     },
 }
 

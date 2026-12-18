@@ -67,6 +67,8 @@ impl ServerConn {
     pub fn new(stream: Stream) -> Self {
         // PID del cliente según el sistema (no lo declara el cliente): Windows lo da el pipe
         // (`GetNamedPipeClientProcessId`) y Linux `SO_PEERCRED`.
+        // `Pid` es `u32` en Windows e `i32` en Unix: la conversión solo es inútil en Windows.
+        #[allow(clippy::useless_conversion)]
         let peer_pid = stream.peer_creds().ok().and_then(|c| c.pid()).and_then(|p| u32::try_from(p).ok());
         let (recv, send) = tokio::io::split(stream);
         Self { lines: BufReader::new(recv).lines(), send, peer_pid }

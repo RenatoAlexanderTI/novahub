@@ -2,7 +2,7 @@
 
 use nova_core::library::GameId;
 use nova_core::sessions::{
-    Checkpoint, FailureKind, Measurement, ResumeStage, Session, SessionEvent, SessionId, SessionProc, SessionState, SessionTier,
+    Checkpoint, Continuity, FailureKind, Measurement, ResumeStage, Session, SessionEvent, SessionId, SessionProc, SessionState, SessionTier,
 };
 use nova_core::Timestamp;
 use rusqlite::types::Value;
@@ -19,7 +19,8 @@ const COLUMNS: &str = "id, game_id, game_name, install_path, tier, state, failur
     resident_freed_bytes, committed_bytes, checkpoint_path, checkpoint_bytes, checkpoint_hash,
     checkpoint_slot, checkpoint_saved_at, emu_json, pinned, priority, orphaned, vram_bytes,
     gpu_shared_bytes, suspend_ms, resume_ms, deep, private_ws_before, private_ws_after,
-    cpu_time_at_suspend_ms, devices_fp, main_hwnd, window_stage, window_stage_at, hidden_windows_json";
+    cpu_time_at_suspend_ms, devices_fp, main_hwnd, window_stage, window_stage_at, hidden_windows_json,
+    continuity, continuity_at";
 
 impl<'c> SessionRepo<'c> {
     pub(crate) fn new(conn: &'c Connection) -> Self {
@@ -80,7 +81,7 @@ impl<'c> SessionRepo<'c> {
 
     pub fn insert(&self, s: &Session) -> DbResult<()> {
         self.conn.execute(
-            &format!("INSERT INTO sessions ({COLUMNS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35,?36,?37,?38,?39)"),
+            &format!("INSERT INTO sessions ({COLUMNS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35,?36,?37,?38,?39,?40,?41)"),
             params_of(s)?,
         )?;
         self.event(&s.id, None, Some(s.state), s.detail.as_deref(), s.launched_at.unwrap_or_default())?;
@@ -97,7 +98,8 @@ impl<'c> SessionRepo<'c> {
                 checkpoint_saved_at=?22, emu_json=?23, pinned=?24, priority=?25, orphaned=?26, vram_bytes=?27,
                 gpu_shared_bytes=?28, suspend_ms=?29, resume_ms=?30, deep=?31, private_ws_before=?32,
                 private_ws_after=?33, cpu_time_at_suspend_ms=?34, devices_fp=?35, main_hwnd=?36,
-                window_stage=?37, window_stage_at=?38, hidden_windows_json=?39
+                window_stage=?37, window_stage_at=?38, hidden_windows_json=?39, continuity=?40,
+                continuity_at=?41
              WHERE id=?1",
             params_of(s)?,
         )?;
@@ -258,6 +260,8 @@ fn params_of(s: &Session) -> DbResult<rusqlite::ParamsFromIter<Vec<Value>>> {
         t(s.window_stage.map(|w| w.key().to_string())),
         i(s.window_stage_at),
         t((!s.hidden_windows.is_empty()).then(|| serde_json::to_string(&s.hidden_windows)).transpose()?),
+        t(s.continuity.map(|c| c.key().to_string())),
+        i(s.continuity_at),
     ];
     Ok(rusqlite::params_from_iter(vals))
 }
@@ -331,6 +335,8 @@ fn row_to_session(r: &Row<'_>) -> rusqlite::Result<DbResult<Session>> {
             },
             _ => Vec::new(),
         },
+        continuity: r.get::<_, Option<String>>(39)?.and_then(|k| Continuity::from_key(&k)),
+        continuity_at: r.get(40)?,
     }))
 }
 

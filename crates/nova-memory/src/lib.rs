@@ -129,6 +129,26 @@ pub fn sample(disk_path: &Path) -> SystemMetrics {
     m
 }
 
+/// Configuración de energía de Windows relevante para la continuidad de los juegos (QR-S).
+///
+/// - Hibernación (S4): Windows guarda la RAM en `hiberfil.sys` y la restaura al encender; los
+///   procesos (también los suspendidos por NOVA) siguen existiendo con la misma identidad.
+/// - Inicio rápido (Fast Startup): un «Apagar» **cierra la sesión del usuario** (los juegos se
+///   cierran) y solo hiberna el kernel; no conserva juegos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct PowerCapabilities {
+    /// `HKLM\SYSTEM\CurrentControlSet\Control\Power\HibernateEnabled` (`None` = no consta).
+    pub hibernate_enabled: Option<bool>,
+    /// `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power\HiberbootEnabled`.
+    pub fast_startup: Option<bool>,
+    pub platform: &'static str,
+}
+
+/// Configuración de energía actual (solo lectura del registro).
+pub fn power_capabilities() -> PowerCapabilities {
+    platform::power_capabilities()
+}
+
 #[cfg(any(windows, nova_check_windows))]
 mod platform {
     use super::{DiskMetrics, SystemMetrics};
@@ -216,6 +236,39 @@ mod platform {
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    const RRF_RT_REG_DWORD: u32 = 0x0000_0010;
+
+    /// Valor DWORD de HKLM (solo lectura). `None` si no existe.
+    pub(super) fn hklm_dword(sub: &str, value: &str) -> Option<u32> {
+        let (sub, val) = (wide(sub), wide(value));
+        let mut data: u32 = 0;
+        let mut len: u32 = 4;
+        // SAFETY: `data` es un u32 local y `len` su tamaño en bytes.
+        let r = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                sub.as_ptr(),
+                val.as_ptr(),
+                RRF_RT_REG_DWORD,
+                std::ptr::null_mut(),
+                (&mut data as *mut u32).cast(),
+                &mut len,
+            )
+        };
+        (r == 0).then_some(data)
+    }
+
+    pub fn power_capabilities() -> super::PowerCapabilities {
+        let hib = hklm_dword("SYSTEM\\CurrentControlSet\\Control\\Power", "HibernateEnabled");
+        let fast = hklm_dword("SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power", "HiberbootEnabled");
+        super::PowerCapabilities {
+            hibernate_enabled: hib.map(|v| v != 0),
+            // Inicio rápido solo funciona con la hibernación activada.
+            fast_startup: fast.map(|v| v != 0 && hib != Some(0)),
+            platform: "windows",
+        }
     }
 
     /// Líneas de `PagingFiles` (solo lectura del registro).
@@ -323,6 +376,11 @@ mod platform {
             system_cache_bytes: kb("Cached"),
             pagefile: None,
         }
+    }
+
+    /// Linux (desarrollo): no se consulta la configuración de energía.
+    pub fn power_capabilities() -> super::PowerCapabilities {
+        super::PowerCapabilities { hibernate_enabled: None, fast_startup: None, platform: "linux" }
     }
 
     /// Linux: la swap no crece sola; se informa su tamaño, sin crecimiento.

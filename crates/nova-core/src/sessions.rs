@@ -190,6 +190,37 @@ pub enum ResumeStage {
     ResumeFailed,
 }
 
+/// Continuidad de una sesión ante transiciones del sistema (NOVA 2.0, QR-S). La escribe el
+/// coordinador de recuperación (`nova_engine::recovery`); `None` = no ha habido ninguna.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Continuity {
+    /// Windows entró en suspensión/hibernación con la sesión abierta; pendiente de comprobar.
+    SystemSuspended,
+    /// Tras volver de suspensión/hibernación los procesos son los mismos (PID + hora de
+    /// creación verificados): la sesión se conservó.
+    Preserved,
+    /// Los procesos ya no existen tras la transición (reinicio, apagado, Inicio rápido o cierre).
+    Lost,
+    /// Quedan procesos pero la identidad o el estado no se pudieron confirmar.
+    RecoveryFailed,
+}
+
+impl Continuity {
+    pub const ALL: [Continuity; 4] = [Self::SystemSuspended, Self::Preserved, Self::Lost, Self::RecoveryFailed];
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::SystemSuspended => "SYSTEM_SUSPENDED",
+            Self::Preserved => "PRESERVED",
+            Self::Lost => "LOST",
+            Self::RecoveryFailed => "RECOVERY_FAILED",
+        }
+    }
+    pub fn from_key(k: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.key() == k)
+    }
+}
+
 impl ResumeStage {
     pub const ALL: [ResumeStage; 10] = [
         Self::Suspended,
@@ -389,6 +420,11 @@ pub struct Session {
     /// tareas) y su estado original. Se vacía al volver a mostrarlas.
     #[serde(default)]
     pub hidden_windows: Vec<HiddenWindow>,
+    /// Resultado de la última transición del sistema (suspensión/hibernación) para esta sesión.
+    #[serde(default)]
+    pub continuity: Option<Continuity>,
+    #[serde(default)]
+    pub continuity_at: Option<Timestamp>,
     pub checkpoint: Option<Checkpoint>,
     /// Perfil del emulador (QR-E), JSON propio del adaptador.
     #[serde(skip)]
@@ -431,6 +467,8 @@ impl Session {
             window_stage: None,
             window_stage_at: None,
             hidden_windows: Vec::new(),
+            continuity: None,
+            continuity_at: None,
             checkpoint: None,
             emu_json: None,
             pinned: false,
