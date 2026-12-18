@@ -31,10 +31,40 @@ pub struct RetroArch;
 
 /// Opciones que llevan un valor a continuación.
 const VALUE_FLAGS: &[&str] = &[
-    "-L", "--libretro", "-c", "--config", "--appendconfig", "-S", "--savestate", "-s", "--save", "-e",
-    "--entryslot", "--subsystem", "-N", "--nodevice", "-A", "--dualanalog", "-d", "--device", "-P",
-    "--bsvplay", "-R", "--bsvrecord", "-r", "--record", "--size", "--max-frames", "--nick", "--port",
-    "--host", "--connect", "-M", "--sram-mode", "--set-shader", "--command",
+    "-L",
+    "--libretro",
+    "-c",
+    "--config",
+    "--appendconfig",
+    "-S",
+    "--savestate",
+    "-s",
+    "--save",
+    "-e",
+    "--entryslot",
+    "--subsystem",
+    "-N",
+    "--nodevice",
+    "-A",
+    "--dualanalog",
+    "-d",
+    "--device",
+    "-P",
+    "--bsvplay",
+    "-R",
+    "--bsvrecord",
+    "-r",
+    "--record",
+    "--size",
+    "--max-frames",
+    "--nick",
+    "--port",
+    "--host",
+    "--connect",
+    "-M",
+    "--sram-mode",
+    "--set-shader",
+    "--command",
 ];
 /// Opciones de estado que NOVA controla y quita de los argumentos originales.
 const STATE_FLAGS: &[&str] = &["-S", "--savestate", "-e", "--entryslot", "--appendconfig", "--log-file"];
@@ -144,6 +174,8 @@ pub fn nova_cfg_text(state_dir: &Path, slot: u32) -> String {
         format!("state_slot = \"{slot}\""),
         // Evita que RetroArch copie estos valores al retroarch.cfg del usuario al salir.
         "config_save_on_exit = \"false\"".into(),
+        // Sin confirmación al salir: NOVA cierra el emulador después de verificar el estado.
+        "quit_press_twice = \"false\"".into(),
         "log_verbosity = \"true\"".into(),
         "log_to_file = \"true\"".into(),
         "log_to_file_timestamp = \"false\"".into(),
@@ -337,18 +369,25 @@ impl EmulatorAdapter for RetroArch {
     }
 
     fn save_state(&self, p: &EmuProfile, state_dir: &Path, timeout: Duration) -> Result<SavedState, String> {
-        let status = send(p.command_port, "GET_STATUS", true)?
-            .ok_or("RetroArch no responde a los comandos de red. ¿Están activados?")?;
+        let status = send(p.command_port, "GET_STATUS", true)?.ok_or("RetroArch no responde a los comandos de red. ¿Están activados?")?;
         if !(status.contains("PLAYING") || status.contains("PAUSED")) {
             return Err(format!("RetroArch no tiene un juego en curso ({status})."));
         }
         let since = SystemTime::now() - Duration::from_secs(1);
         send(p.command_port, "SAVE_STATE", false)?;
-        let deadline = Instant::now() + timeout;
+        let start = Instant::now();
+        let deadline = start + timeout;
         let mut last: Option<(PathBuf, u64)> = None;
+        // Los comandos van por UDP sin confirmación: si a 1/3 y 2/3 del plazo no ha aparecido
+        // ningún archivo, se repite la orden (guarda en la misma ranura; no duplica nada).
+        let mut resent = 0u32;
         while Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(200));
             let cur = newest_state_since(state_dir, since);
+            if cur.is_none() && resent < 2 && start.elapsed() >= timeout * (resent + 1) / 3 {
+                resent += 1;
+                let _ = send(p.command_port, "SAVE_STATE", false);
+            }
             // Archivo completo: existe, no vacío y mismo tamaño en dos lecturas seguidas.
             if let (Some((p1, s1)), Some((p0, s0))) = (&cur, &last) {
                 if p1 == p0 && s1 == s0 && *s1 > 0 {
@@ -369,7 +408,13 @@ impl EmulatorAdapter for RetroArch {
     }
 
     fn request_quit(&self, p: &EmuProfile) -> Result<(), String> {
-        send(p.command_port, "QUIT", false).map(|_| ())
+        // RetroArch moderno pide confirmar el cierre (`quit_press_twice`, activo por defecto en la
+        // configuración del usuario): un segundo QUIT lo confirma. Si ya se cerró con el primero,
+        // el segundo datagrama UDP no llega a nadie y no tiene efecto.
+        send(p.command_port, "QUIT", false)?;
+        std::thread::sleep(Duration::from_millis(300));
+        let _ = send(p.command_port, "QUIT", false);
+        Ok(())
     }
 
     fn wait_running(&self, p: &EmuProfile, timeout: Duration) -> Result<(), String> {
@@ -423,7 +468,16 @@ mod tests {
         fs::write(&cfg, "network_cmd_enable = \"true\"\nnetwork_cmd_port = \"55400\"\n").unwrap();
         let launch = LaunchSpec::Executable {
             path: dir.path().join("retroarch.exe").display().to_string(),
-            args: vec!["-L".into(), "cores/nestopia.dll".into(), "-e".into(), "3".into(), "--savestate=/x".into(), "--appendconfig".into(), "mine.cfg".into(), "D:/roms/game.nes".into()],
+            args: vec![
+                "-L".into(),
+                "cores/nestopia.dll".into(),
+                "-e".into(),
+                "3".into(),
+                "--savestate=/x".into(),
+                "--appendconfig".into(),
+                "mine.cfg".into(),
+                "D:/roms/game.nes".into(),
+            ],
             working_dir: None,
         };
         let p = RetroArch.detect(&launch).unwrap();
@@ -459,7 +513,11 @@ mod tests {
         fs::create_dir_all(root.join("info")).unwrap();
         fs::write(root.join("cores/nestopia_libretro.dll"), b"x").unwrap();
         fs::write(root.join("game.nes"), b"x").unwrap();
-        fs::write(root.join("retroarch.cfg"), "network_cmd_enable = \"true\"\nlibretro_directory = \":\\cores\"\nlibretro_info_path = \":\\info\"\n").unwrap();
+        fs::write(
+            root.join("retroarch.cfg"),
+            "network_cmd_enable = \"true\"\nlibretro_directory = \":\\cores\"\nlibretro_info_path = \":\\info\"\n",
+        )
+        .unwrap();
         let launch = LaunchSpec::Executable {
             path: root.join("retroarch.exe").display().to_string(),
             args: vec!["-L".into(), "cores/nestopia_libretro.dll".into(), root.join("game.nes").display().to_string()],
@@ -475,7 +533,8 @@ mod tests {
 
     #[test]
     fn load_confirmation_from_log() {
-        let log = "[INFO] [State]: Saving state \"/s/Core/g.state1\", 10 bytes.\n[INFO] [State]: Loading state \"/s/Core/g.state1\", 10 bytes.\n";
+        let log =
+            "[INFO] [State]: Saving state \"/s/Core/g.state1\", 10 bytes.\n[INFO] [State]: Loading state \"/s/Core/g.state1\", 10 bytes.\n";
         assert_eq!(log_confirms_load(log, "g.state1"), Some(true));
         assert_eq!(log_confirms_load("[INFO] [State]: Saving state \"/s/g.state1\"", "g.state1"), None);
         assert_eq!(log_confirms_load("[ERROR] [State]: Failed to load state \"/s/g.state1\"", "g.state1"), Some(false));

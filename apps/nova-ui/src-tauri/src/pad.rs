@@ -147,7 +147,10 @@ impl PadNav {
         if mask & bits::VIEW != 0 && mask & bits::MENU != 0 {
             self.chorded = true;
         }
-        if self.prev & (bits::VIEW | bits::MENU) == 0 && down & (bits::VIEW | bits::MENU) != 0 && (self.prev & !(bits::VIEW | bits::MENU)) != 0 {
+        if self.prev & (bits::VIEW | bits::MENU) == 0
+            && down & (bits::VIEW | bits::MENU) != 0
+            && (self.prev & !(bits::VIEW | bits::MENU)) != 0
+        {
             self.chorded = true; // se empezó con otro botón ya pulsado
         }
         for (bit, name) in SOLO {
@@ -222,10 +225,12 @@ mod win {
 
     pub fn rumble(strength: f32, ms: u64) {
         let pads: Vec<u32> = (0..4u32)
-            .filter(|i| super::CONNECTED.load(std::sync::atomic::Ordering::Relaxed) > 0 && {
-                let mut st = XInputState::default();
-                // SAFETY: lectura del estado en una estructura local.
-                unsafe { XInputGetState(*i, &mut st) == ERROR_SUCCESS }
+            .filter(|i| {
+                super::CONNECTED.load(std::sync::atomic::Ordering::Relaxed) > 0 && {
+                    let mut st = XInputState::default();
+                    // SAFETY: lectura del estado en una estructura local.
+                    unsafe { XInputGetState(*i, &mut st) == ERROR_SUCCESS }
+                }
             })
             .collect();
         if pads.is_empty() {

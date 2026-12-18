@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, Gauge, HardDrive, History, Layers, Lock, MemoryStick, OctagonX, Pause, Play, RotateCcw, Snowflake, Trash2, X } from "lucide-react";
 
 import { Cover } from "../components/Cover";
+import { HibernateButton, useHibernateSupport } from "../components/HibernateButton";
 import { SessionChip } from "../components/SessionChip";
 import { ResourceDetails, SessionFigures } from "../components/SessionResources";
 import { GameCard } from "../components/game/GameCard";
@@ -12,7 +13,7 @@ import { MetricCard, type MetricTone } from "../components/ui/MetricCard";
 import { Modal } from "../components/ui/Modal";
 import { NavZone, focusable } from "../nav";
 import { anticheatOf, bytes, relative } from "../lib/format";
-import { BUSY, STAGE_LABEL, TIER_LABEL, VISIBLE_LABEL, persistenceNote, visibleState } from "../lib/sessions";
+import { BUSY, STAGE_LABEL, TIER_LABEL, VISIBLE_LABEL, continuityNote, persistenceNote, visibleState } from "../lib/sessions";
 import { play } from "../lib/sound";
 import { request, shell } from "../lib/transport";
 import type { Capacity, Session, SessionEvent } from "../lib/types";
@@ -46,6 +47,7 @@ function split(b: number): [string, string] {
 export function QuickResumeView() {
   const { games, qr, navigate, run, notify, refreshQr, setConfirm } = useStore();
   const actions = useGameActions();
+  const hibernate = useHibernateSupport();
   const [selId, setSelId] = useState<string | null>(null);
   const [memOpen, setMemOpen] = useState(false);
   const [history, setHistory] = useState<{ s: Session; ev: SessionEvent[] } | null>(null);
@@ -101,6 +103,7 @@ export function QuickResumeView() {
           <Button icon={<Layers size={18} />} onClick={() => shell.showSwitcher()} focusKey="qr:switcher">
             Abrir Switcher
           </Button>
+          {hibernate?.available && <HibernateButton focusKey="qr:hibernate" />}
         </NavZone>
       </header>
 
@@ -285,6 +288,7 @@ function SessionPanel({
             {s.resume_stage && s.state === "RUNNING" && s.resume_stage !== "FOREGROUND_CONFIRMED" && <> · {STAGE_LABEL[s.resume_stage]}</>}
           </p>
           <p className="spanel__persist">{persistenceNote(s)}</p>
+          {continuityNote(s) && <p className="spanel__persist">{continuityNote(s)}</p>}
           {s.state === "SUSPENDED" && (s.hidden_windows?.length ?? 0) > 0 && (
             <p className="spanel__persist">
               Oculto de Alt+Tab y de la barra de tareas · {s.hidden_windows!.length} {s.hidden_windows!.length === 1 ? "ventana" : "ventanas"}

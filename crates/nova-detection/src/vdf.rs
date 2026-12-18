@@ -15,10 +15,7 @@ impl Vdf {
     /// Busca una clave (sin distinguir mayúsculas) en un objeto.
     pub fn get(&self, key: &str) -> Option<&Vdf> {
         match self {
-            Vdf::Obj(entries) => entries
-                .iter()
-                .find(|(k, _)| k.eq_ignore_ascii_case(key))
-                .map(|(_, v)| v),
+            Vdf::Obj(entries) => entries.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v),
             Vdf::Str(_) => None,
         }
     }

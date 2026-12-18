@@ -73,7 +73,9 @@ pub fn run(r: &mut Report, args: &[String]) {
         eprintln!("uso: nova-qr-lab suspend-diag <ejecutable.exe> [--repeat N] [--gap segundos] [--observe ms]");
         std::process::exit(2);
     };
-    let opt = |name: &str, def: u64| -> u64 { args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()).unwrap_or(def) };
+    let opt = |name: &str, def: u64| -> u64 {
+        args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()).unwrap_or(def)
+    };
     let repeat = opt("--repeat", 1).clamp(1, 20);
     let gap = opt("--gap", 10).clamp(2, 600);
     let observe = opt("--observe", 2000).clamp(600, 8000) as u128;
@@ -93,7 +95,10 @@ pub fn run(r: &mut Report, args: &[String]) {
         }
     }
     let file = format!("suspend-diag-{}.json", diag::now_filetime());
-    match std::fs::write(&file, serde_json::to_vec_pretty(&json!({ "exe": exe, "observe_ms": observe, "attempts": attempts })).unwrap_or_default()) {
+    match std::fs::write(
+        &file,
+        serde_json::to_vec_pretty(&json!({ "exe": exe, "observe_ms": observe, "attempts": attempts })).unwrap_or_default(),
+    ) {
         Ok(()) => println!("\nInforme completo (todas las muestras): {file}"),
         Err(e) => println!("\nNo se pudo escribir {file}: {e}"),
     }
@@ -112,17 +117,28 @@ fn attempt(r: &mut Report, platform: &Arc<dyn ProcessPlatform>, exe: &str, obser
     let ids = tree::ids(&t);
     let pids: Vec<u32> = ids.iter().map(|i| i.pid).collect();
     let names: HashMap<u32, String> = t.iter().map(|p| (p.pid, p.name.clone())).collect();
-    println!("Árbol (orden de suspensión, hojas → raíz): {}", t.iter().map(|p| format!("{} #{}", p.name, p.pid)).collect::<Vec<_>>().join(" → "));
+    println!(
+        "Árbol (orden de suspensión, hojas → raíz): {}",
+        t.iter().map(|p| format!("{} #{}", p.name, p.pid)).collect::<Vec<_>>().join(" → ")
+    );
     println!("Carpeta: {}", dir.as_deref().unwrap_or("(no disponible)"));
     for p in &t {
-        let created_by = snap.iter().find(|q| q.pid == p.ppid).map(|q| q.name.clone()).unwrap_or_else(|| "(proceso que ya no existe)".into());
+        let created_by =
+            snap.iter().find(|q| q.pid == p.ppid).map(|q| q.name.clone()).unwrap_or_else(|| "(proceso que ya no existe)".into());
         println!("  · {} #{} — padre #{} {}", p.name, p.pid, p.ppid, created_by);
     }
     let windows: Vec<String> = platform.candidate_windows(&pids).iter().map(|w| format!("{w:?}")).collect();
     println!("Ventanas del árbol: {}", if windows.is_empty() { "ninguna".into() } else { windows.join(" | ") });
     let mem = diag::memory();
     if let Some(m) = mem {
-        println!("Memoria: carga {} % · RAM libre {} de {} · comprometida {} de {}", m.load_percent, mb(m.avail_phys), mb(m.total_phys), mb(m.commit_used), mb(m.commit_limit));
+        println!(
+            "Memoria: carga {} % · RAM libre {} de {} · comprometida {} de {}",
+            m.load_percent,
+            mb(m.avail_phys),
+            mb(m.total_phys),
+            mb(m.commit_used),
+            mb(m.commit_limit)
+        );
     }
 
     // ── Antes ──
@@ -137,7 +153,10 @@ fn attempt(r: &mut Report, platform: &Arc<dyn ProcessPlatform>, exe: &str, obser
     for t in &pre {
         *per_proc.entry(t.pid).or_default() += 1;
     }
-    println!("Hilos antes: {}", per_proc.iter().map(|(p, n)| format!("{} {n}", names.get(p).cloned().unwrap_or_default())).collect::<Vec<_>>().join(" · "));
+    println!(
+        "Hilos antes: {}",
+        per_proc.iter().map(|(p, n)| format!("{} {n}", names.get(p).cloned().unwrap_or_default())).collect::<Vec<_>>().join(" · ")
+    );
     let already: Vec<u32> = pre.iter().filter(|t| t.suspended_wait()).map(|t| t.tid).collect();
     if !already.is_empty() {
         println!("Ya suspendidos antes (línea base): {already:?}");
@@ -151,8 +170,15 @@ fn attempt(r: &mut Report, platform: &Arc<dyn ProcessPlatform>, exe: &str, obser
     for id in &ids {
         let s = Instant::now();
         let res = platform.suspend(id);
-        susp_results.push(json!({ "pid": id.pid, "name": names.get(&id.pid), "result": format!("{res:?}"), "us": s.elapsed().as_micros() }));
-        println!("NtSuspendProcess {} #{} → {:?} ({} µs)", names.get(&id.pid).cloned().unwrap_or_default(), id.pid, res, s.elapsed().as_micros());
+        susp_results
+            .push(json!({ "pid": id.pid, "name": names.get(&id.pid), "result": format!("{res:?}"), "us": s.elapsed().as_micros() }));
+        println!(
+            "NtSuspendProcess {} #{} → {:?} ({} µs)",
+            names.get(&id.pid).cloned().unwrap_or_default(),
+            id.pid,
+            res,
+            s.elapsed().as_micros()
+        );
         match res {
             Ok(()) => guard.done.push(*id),
             Err(_) => break, // como NOVA: se deja de suspender y se deshace lo hecho
@@ -233,7 +259,12 @@ fn attempt(r: &mut Report, platform: &Arc<dyn ProcessPlatform>, exe: &str, obser
         let base = pre_count.get(&th.tid).and_then(|c| c.as_ref().ok()).copied().unwrap_or(0);
         if let Ok(c) = diag::suspend_count(th.tid) {
             if c > base {
-                leftover.push(format!("{} #{} TID {} contador {c} (antes {base})", names.get(&th.pid).cloned().unwrap_or_default(), th.pid, th.tid));
+                leftover.push(format!(
+                    "{} #{} TID {} contador {c} (antes {base})",
+                    names.get(&th.pid).cloned().unwrap_or_default(),
+                    th.pid,
+                    th.tid
+                ));
             }
         }
     }
@@ -247,15 +278,41 @@ fn attempt(r: &mut Report, platform: &Arc<dyn ProcessPlatform>, exe: &str, obser
     } else {
         let pre_map: HashMap<u32, nova_restore::kernel_wait::PreThread> = pre
             .iter()
-            .map(|t| (t.tid, nova_restore::kernel_wait::PreThread { tid: t.tid, pid: t.pid, create_time: t.create_time, suspend_count: pre_count[&t.tid].clone() }))
+            .map(|t| {
+                (
+                    t.tid,
+                    nova_restore::kernel_wait::PreThread {
+                        tid: t.tid,
+                        pid: t.pid,
+                        create_time: t.create_time,
+                        suspend_count: pre_count[&t.tid].clone(),
+                    },
+                )
+            })
             .collect();
         match nova_restore::kernel_wait::evaluate(&pre_map, &pids, &kw_samples) {
             Ok(p) => format!(
                 "ACEPTADA ({} muestras): {}",
                 kw_samples.len(),
-                p.iter().map(|t| format!("{} TID {} {} contador {}→{}", names.get(&t.pid).cloned().unwrap_or_default(), t.tid, t.wait_reason_name, t.suspend_count_before, t.suspend_count)).collect::<Vec<_>>().join("; ")
+                p.iter()
+                    .map(|t| format!(
+                        "{} TID {} {} contador {}→{}",
+                        names.get(&t.pid).cloned().unwrap_or_default(),
+                        t.tid,
+                        t.wait_reason_name,
+                        t.suspend_count_before,
+                        t.suspend_count
+                    ))
+                    .collect::<Vec<_>>()
+                    .join("; ")
             ),
-            Err(e) => format!("{} ({} muestras): {} — {}", if e.inconclusive { "INCONCLUSA" } else { "RECHAZADA" }, kw_samples.len(), e.code, e.detail),
+            Err(e) => format!(
+                "{} ({} muestras): {} — {}",
+                if e.inconclusive { "INCONCLUSA" } else { "RECHAZADA" },
+                kw_samples.len(),
+                e.code,
+                e.detail
+            ),
         }
     };
     println!("Excepción controlada de NOVA con estas muestras: {kw_verdict}");
@@ -273,15 +330,31 @@ fn attempt(r: &mut Report, platform: &Arc<dyn ProcessPlatform>, exe: &str, obser
             let tr = tracks.get(tid);
             let before = pre_by_tid.get(tid);
             let last = tr.and_then(|t| t.last.as_ref());
-            let c0 = pre_count.get(tid).map(|c| match c { Ok(v) => v.to_string(), Err(e) => e.clone() }).unwrap_or_else(|| "—".into());
-            let c1 = post_count.get(tid).map(|c| match c { Ok(v) => v.to_string(), Err(e) => e.clone() }).unwrap_or_else(|| "—".into());
+            let c0 = pre_count
+                .get(tid)
+                .map(|c| match c {
+                    Ok(v) => v.to_string(),
+                    Err(e) => e.clone(),
+                })
+                .unwrap_or_else(|| "—".into());
+            let c1 = post_count
+                .get(tid)
+                .map(|c| match c {
+                    Ok(v) => v.to_string(),
+                    Err(e) => e.clone(),
+                })
+                .unwrap_or_else(|| "—".into());
             let user_advanced = match (tr.and_then(|t| t.first_user_time), last) {
                 (Some(a), Some(l)) => l.user_time > a,
                 _ => false,
             };
             let class = if before.is_none() {
                 let created = new_threads.get(tid).map(|t| t.create_time).unwrap_or(0);
-                if created >= t0_ft { "CREADO DURANTE LA SUSPENSIÓN (NtSuspendProcess no lo cubre)" } else { "creado entre la enumeración y la suspensión" }
+                if created >= t0_ft {
+                    "CREADO DURANTE LA SUSPENSIÓN (NtSuspendProcess no lo cubre)"
+                } else {
+                    "creado entre la enumeración y la suspensión"
+                }
             } else if tr.is_none_or(|t| !t.seen_after) || last.is_none() {
                 "terminó durante la operación"
             } else if last.is_some_and(|l| l.suspended_wait()) {
@@ -321,20 +394,33 @@ fn attempt(r: &mut Report, platform: &Arc<dyn ProcessPlatform>, exe: &str, obser
                 "created_after_suspend": before.is_none() && new_threads.get(tid).map(|t| t.create_time >= t0_ft).unwrap_or(false),
             }));
         }
-        let late: Vec<u128> = tids.iter().filter_map(|t| tracks.get(t).and_then(|x| x.first_suspended_ms)).filter(|m| *m > NOVA_VERIFY_MS).collect();
+        let late: Vec<u128> =
+            tids.iter().filter_map(|t| tracks.get(t).and_then(|x| x.first_suspended_ms)).filter(|m| *m > NOVA_VERIFY_MS).collect();
         println!(
             "{} #{pid}: {ok}/{} hilos suspendidos al final de la observación{}",
             names.get(pid).cloned().unwrap_or_default(),
             tids.len(),
-            if late.is_empty() { String::new() } else { format!(" · {} llegaron a Suspended DESPUÉS de 0,6 s ({late:?} ms)", late.len()) }
+            if late.is_empty() {
+                String::new()
+            } else {
+                format!(" · {} llegaron a Suspended DESPUÉS de 0,6 s ({late:?} ms)", late.len())
+            }
         );
         for l in lines {
             println!("{l}");
         }
     }
 
-    r.check("Reanudación de todos los procesos suspendidos", resumed.iter().all(|(_, s)| s == "Ok(())"), format!("{resumed:?} · suspendido {suspend_ms} ms en total"));
-    r.check("Contadores de suspensión de vuelta a la línea base", leftover.is_empty(), if leftover.is_empty() { "todos".into() } else { leftover.join("; ") });
+    r.check(
+        "Reanudación de todos los procesos suspendidos",
+        resumed.iter().all(|(_, s)| s == "Ok(())"),
+        format!("{resumed:?} · suspendido {suspend_ms} ms en total"),
+    );
+    r.check(
+        "Contadores de suspensión de vuelta a la línea base",
+        leftover.is_empty(),
+        if leftover.is_empty() { "todos".into() } else { leftover.join("; ") },
+    );
     let alive = ids.iter().all(|id| platform.alive(id));
     r.check("Integridad: todos los procesos siguen vivos", alive, format!("{} procesos", ids.len()));
     let win_after = platform.candidate_windows(&pids).len();

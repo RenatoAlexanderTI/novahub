@@ -1,0 +1,114 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "claude/**"]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Pruebas con procesos reales en Linux (procfs + SIGSTOP/SIGCONT), formato y lint.
+  # nova-hub (Tauri) se excluye: en Linux necesitaría WebKitGTK y se comprueba en Windows.
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Formato
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --exclude nova-hub --all-targets --locked -- -D warnings
+      - name: Clippy del código de Windows (cfg nova_check_windows)
+        run: cargo clippy --workspace --exclude nova-hub --locked --target-dir target/cfgwin -- -D warnings
+        env:
+          RUSTFLAGS: --cfg nova_check_windows
+      - name: Pruebas
+        run: cargo test --workspace --exclude nova-hub --locked
+
+  # Prueba real de QRE/QR-P con RetroArch: guardar, cerrar, «apagar» (reinicio simulado del
+  # agente con otro arranque), reparar una copia dañada desde el almacén verificado y restaurar.
+  retroarch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: RetroArch, núcleo Nestopia y pantalla virtual
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y retroarch libretro-nestopia xvfb dbus
+      - name: ROM de prueba (generada, sin derechos de terceros)
+        run: python3 poc/persistent-qr/gen_rom.py "$RUNNER_TEMP/counter.nes"
+      - name: Configuración de RetroArch para la prueba
+        run: |
+          mkdir -p ~/.config/retroarch
+          cat >> ~/.config/retroarch/retroarch.cfg <<'EOF'
+          network_cmd_enable = "true"
+          network_cmd_port = "55355"
+          audio_driver = "null"
+          gamemode_enable = "false"
+          video_driver = "gl"
+          libretro_directory = "/usr/lib/x86_64-linux-gnu/libretro"
+          libretro_info_path = "/usr/share/libretro/info"
+          EOF
+      - name: QRE con RetroArch real
+        run: |
+          CORE=$(ls /usr/lib/x86_64-linux-gnu/libretro/nestopia_libretro.so)
+          export NOVA_TEST_RETROARCH="$(command -v retroarch)|$CORE|$RUNNER_TEMP/counter.nes"
+          dbus-run-session -- xvfb-run -a cargo test -p nova-engine --locked qre_real_retroarch -- --nocapture
+
+  # El código de Windows compilado y enlazado para el destino real (MinGW), sin ejecutarlo.
+  windows-cross:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: MinGW-w64
+        run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64
+      - name: Clippy (destino Windows, incluye nova-hub)
+        run: cargo clippy --workspace --target x86_64-pc-windows-gnu --locked -- -D warnings
+      - name: Enlazar agente y laboratorio
+        run: cargo build -p nova-agent -p nova-qr-lab --target x86_64-pc-windows-gnu --locked
+
+  # Windows real (MSVC): compilación, lint y pruebas que no dependen de procesos de Unix.
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy
+        run: cargo clippy --workspace --locked -- -D warnings
+      - name: Pruebas
+        run: cargo test --workspace --exclude nova-hub --locked
+
+  ui:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/nova-ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/nova-ui/package-lock.json
+      - run: npm ci
+      - name: TypeScript y build de Vite
+        run: npm run build

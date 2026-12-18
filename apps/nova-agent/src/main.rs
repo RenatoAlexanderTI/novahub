@@ -12,13 +12,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use interprocess::local_socket::traits::tokio::Listener as _;
 use nova_database::Database;
 use nova_engine::Engine;
 use nova_ipc::{ClientFrame, IpcError, Request, ServerConn, ServerFrame};
 use nova_providers::epic::EpicProvider;
 use nova_providers::steam::SteamProvider;
 use nova_storage::DataDirs;
-use interprocess::local_socket::traits::tokio::Listener as _;
 use tokio::io::AsyncWriteExt;
 use tracing_subscriber::{fmt, prelude::*, EnvFilter};
 
@@ -26,9 +26,20 @@ use tracing_subscriber::{fmt, prelude::*, EnvFilter};
 mod hotkey;
 #[cfg(any(windows, nova_check_windows))]
 mod padcombo;
+#[cfg(any(windows, nova_check_windows))]
+mod power;
+#[cfg(any(windows, nova_check_windows))]
+mod system;
 
 /// Interfaces de NOVA conectadas (suscripciones con `ui: true`).
 static UI_CLIENTS: AtomicUsize = AtomicUsize::new(0);
+/// PID de las interfaces suscritas (los da el canal, no el cliente). Ver `hotkey::allow_foreground`.
+static UI_PIDS: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(any(windows, nova_check_windows))]
+fn ui_pids() -> Vec<u32> {
+    UI_PIDS.lock().map(|v| v.clone()).unwrap_or_default()
+}
 
 /// Ruta de la interfaz para abrirla con el Switcher cuando no hay ninguna ventana de NOVA.
 fn ui_path() -> Option<std::path::PathBuf> {
@@ -56,8 +67,7 @@ fn mtime(p: &std::path::Path) -> Option<std::time::SystemTime> {
 /// ¿Responde el servidor de desarrollo de Vite? (IPv4 o IPv6: Node puede escuchar solo en ::1).
 fn dev_server_up() -> bool {
     ["127.0.0.1:1420", "[::1]:1420"].iter().any(|a| {
-        a.parse::<std::net::SocketAddr>()
-            .is_ok_and(|addr| std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok())
+        a.parse::<std::net::SocketAddr>().is_ok_and(|addr| std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok())
     })
 }
 
@@ -79,7 +89,7 @@ async fn on_switcher_hotkey(engine: Arc<Engine>, state: Arc<tokio::sync::Mutex<U
 /// Abre el Switcher (`hub = false`) o la ventana principal de NOVA HUB (`hub = true`).
 async fn on_ui_request(engine: Arc<Engine>, state: Arc<tokio::sync::Mutex<UiSpawn>>, hub: bool) {
     #[cfg(any(windows, nova_check_windows))]
-    hotkey::allow_foreground();
+    hotkey::allow_foreground(&ui_pids());
     engine.emit(if hub { nova_ipc::Event::HubRequested } else { nova_ipc::Event::SwitcherRequested });
     if UI_CLIENTS.load(Ordering::SeqCst) > 0 {
         return;
@@ -87,7 +97,11 @@ async fn on_ui_request(engine: Arc<Engine>, state: Arc<tokio::sync::Mutex<UiSpaw
     // Si ya se está abriendo una interfaz, esta pulsación espera a ese intento.
     let Ok(mut st) = state.try_lock() else { return };
     let Some(path) = ui_path() else {
-        notice(&engine, "warn", "Pediste abrir NOVA, pero no hay ninguna ventana de NOVA abierta ni se encontró nova-hub junto al agente.".into());
+        notice(
+            &engine,
+            "warn",
+            "Pediste abrir NOVA, pero no hay ninguna ventana de NOVA abierta ni se encontró nova-hub junto al agente.".into(),
+        );
         return;
     };
     if let Some((p, t)) = &st.incompatible {
@@ -126,6 +140,8 @@ async fn on_ui_request(engine: Arc<Engine>, state: Arc<tokio::sync::Mutex<UiSpaw
         }
     };
     tracing::info!(pid = child.id(), hub, "interfaz abierta");
+    #[cfg(any(windows, nova_check_windows))]
+    hotkey::allow_foreground(&[child.id()]);
     for _ in 0..60 {
         tokio::time::sleep(Duration::from_millis(200)).await;
         if UI_CLIENTS.load(Ordering::SeqCst) > 0 {
@@ -192,8 +208,15 @@ async fn main() {
     let engine = Engine::new(dirs, db, vec![Arc::new(SteamProvider::new()), Arc::new(EpicProvider::new())]);
     // Sesiones de una ejecución anterior: reinicios de Windows, procesos cerrados, operaciones
     // interrumpidas. Antes de aceptar clientes.
+    engine.journal_agent_start();
     engine.reconcile_sessions();
     engine.start_watchdog();
+    // Suspensión/hibernación de Windows → coordinador de recuperación (QR-S).
+    #[cfg(any(windows, nova_check_windows))]
+    power::start(Arc::clone(&engine));
+    // Volumen (Core Audio) e inicio con Windows (clave Run del usuario).
+    #[cfg(any(windows, nova_check_windows))]
+    engine.set_system_service(system::WinSystem::new(ui_path()));
 
     // Atajo global del Switcher (D5).
     #[cfg(any(windows, nova_check_windows))]
@@ -314,12 +337,22 @@ async fn serve(engine: Arc<Engine>, mut conn: ServerConn) -> Result<(), IpcError
                 conn.send(&frame).await?;
             }
             ClientFrame::Subscribe { ui } => {
+                let pid = conn.peer_pid();
                 if ui {
                     UI_CLIENTS.fetch_add(1, Ordering::SeqCst);
+                    if let Some(p) = pid {
+                        UI_PIDS.lock().unwrap_or_else(|e| e.into_inner()).push(p);
+                    }
                 }
                 let r = forward_events(engine, conn).await;
                 if ui {
                     UI_CLIENTS.fetch_sub(1, Ordering::SeqCst);
+                    if let Some(p) = pid {
+                        let mut v = UI_PIDS.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(i) = v.iter().position(|x| *x == p) {
+                            v.remove(i);
+                        }
+                    }
                 }
                 return r;
             }

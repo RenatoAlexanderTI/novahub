@@ -175,6 +175,21 @@ const MIGRATIONS: &[&str] = &[
     UPDATE games SET origin = 'OWNED' WHERE source = 'EPIC' AND origin IS NULL;
     UPDATE games SET origin = 'UNKNOWN' WHERE source = 'STEAM' AND origin IS NULL
     "#,
+    // v9 — NOVA 2.0, continuidad ante transiciones del sistema (QR-S): resultado por sesión y
+    // diario de energía (suspensión/hibernación, reanudación, saltos de reloj, arranques del
+    // agente) con la identidad de arranque. Solo añade; no toca datos existentes.
+    r#"
+    ALTER TABLE sessions ADD COLUMN continuity TEXT;
+    ALTER TABLE sessions ADD COLUMN continuity_at INTEGER;
+    CREATE TABLE power_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        at INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        boot_time INTEGER,
+        detail_json TEXT
+    );
+    CREATE INDEX power_events_by_time ON power_events(at)
+    "#,
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;

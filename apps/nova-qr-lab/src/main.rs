@@ -8,10 +8,13 @@
 //!   nova-qr-lab focus                    # recuperación de la ventana y del primer plano (Windows)
 //!   nova-qr-lab suspend-diag <exe> [--repeat N] [--gap S] [--observe MS]
 //!                                        # diagnóstico hilo a hilo de una suspensión (juego ya abierto)
+//!   nova-qr-lab power prepare|verify <estado.json> [--expect preserved|lost]
+//!                                        # continuidad real ante suspensión/hibernación/apagado
 //!
 //! Escribe un informe legible y termina con código 0 solo si todas las pruebas pasan.
 
 mod engine_check;
+mod power;
 mod suspend_diag;
 
 use std::path::Path;
@@ -98,7 +101,11 @@ fn qr1(r: &mut Report) {
     let ids = tree::ids(&t);
     let before_main = beat(&beats, "main");
     let before_child = beat(&beats, "child");
-    r.check("Latido antes de suspender", before_main.is_some() && before_child.is_some(), format!("main {before_main:?} · child {before_child:?}"));
+    r.check(
+        "Latido antes de suspender",
+        before_main.is_some() && before_child.is_some(),
+        format!("main {before_main:?} · child {before_child:?}"),
+    );
 
     // 3. Suspensión transaccional.
     let t0 = Instant::now();
@@ -126,7 +133,13 @@ fn qr1(r: &mut Report) {
         "RAM residente liberada (medida)",
         !platform.can_trim() || receipt.resident_freed().is_some_and(|f| f > 50 * 1048576),
         match receipt.resident_freed() {
-            Some(f) => format!("antes {} · después {} · liberada {} · comprometida {} (no cambia)", mb(receipt.working_set_before), mb(receipt.working_set_after.unwrap_or(0)), mb(f), mb(receipt.committed)),
+            Some(f) => format!(
+                "antes {} · después {} · liberada {} · comprometida {} (no cambia)",
+                mb(receipt.working_set_before),
+                mb(receipt.working_set_after.unwrap_or(0)),
+                mb(f),
+                mb(receipt.committed)
+            ),
             None => "esta plataforma no recorta working set (no disponible)".into(),
         },
     );
@@ -156,7 +169,11 @@ fn qr1(r: &mut Report) {
     std::thread::sleep(Duration::from_millis(1500));
     let frozen_b = beat(&beats, "main");
     let child_a = beat(&beats, "child");
-    r.check("El juego está congelado (latido detenido 1,5 s)", frozen_a == frozen_b && frozen_a.is_some(), format!("{frozen_a:?} → {frozen_b:?} · hijo {child_a:?}"));
+    r.check(
+        "El juego está congelado (latido detenido 1,5 s)",
+        frozen_a == frozen_b && frozen_a.is_some(),
+        format!("{frozen_a:?} → {frozen_b:?} · hijo {child_a:?}"),
+    );
     let cpu_b: Option<u64> = ids.iter().map(|i| platform.cpu_time_ms(i)).sum();
     r.check(
         "CPU consumida mientras está suspendido = 0",
@@ -167,7 +184,11 @@ fn qr1(r: &mut Report) {
     // 5. Reanudación: mismo proceso, el contador continúa.
     let t1 = Instant::now();
     match ctl.resume(&receipt) {
-        Ok(rep) => r.check("Reanudación verificada", rep.gone.is_empty(), format!("{} procesos en {} ms", rep.resumed.len(), t1.elapsed().as_millis())),
+        Ok(rep) => r.check(
+            "Reanudación verificada",
+            rep.gone.is_empty(),
+            format!("{} procesos en {} ms", rep.resumed.len(), t1.elapsed().as_millis()),
+        ),
         Err(e) => r.check("Reanudación verificada", false, e.to_string()),
     }
     std::thread::sleep(Duration::from_millis(800));
@@ -270,7 +291,11 @@ fn qre(r: &mut Report, ra: &str, core: &str, rom: &str) {
     let _ = second.kill();
     let _ = second.wait();
     let cfg_after = profile.config_path.as_ref().and_then(|c| std::fs::read(c).ok());
-    r.check("retroarch.cfg del usuario intacto", cfg_before == cfg_after, "NOVA usa --appendconfig sin escribir la configuración del usuario");
+    r.check(
+        "retroarch.cfg del usuario intacto",
+        cfg_before == cfg_after,
+        "NOVA usa --appendconfig sin escribir la configuración del usuario",
+    );
     let _ = std::fs::remove_dir_all(&state_dir);
 }
 
@@ -318,11 +343,19 @@ fn focus(r: &mut Report) {
     let wb = pick_main_window(&platform.candidate_windows(&pb), &pb, pb.last().copied(), None);
     if cfg!(windows) {
         r.check("Ventana de A localizada y es de A", wa.is_some_and(|w| pa.contains(&w.pid)), format!("{wa:?}"));
-        r.check("Nunca elige la ventana de otro juego (B)", wa.is_some() && wb.is_some() && wa.map(|w| w.hwnd) != wb.map(|w| w.hwnd), format!("A {:?} · B {:?}", wa.map(|w| w.hwnd), wb.map(|w| w.hwnd)));
+        r.check(
+            "Nunca elige la ventana de otro juego (B)",
+            wa.is_some() && wb.is_some() && wa.map(|w| w.hwnd) != wb.map(|w| w.hwnd),
+            format!("A {:?} · B {:?}", wa.map(|w| w.hwnd), wb.map(|w| w.hwnd)),
+        );
         // 1b. Ventana en el proceso hijo.
         let wc = pick_main_window(&platform.candidate_windows(&pc), &pc, pc.last().copied(), None);
         let child_pid = tree_c.iter().find(|p| p.pid != c.id()).map(|p| p.pid);
-        r.check("Ventana en un proceso hijo localizada", wc.is_some_and(|w| Some(w.pid) == child_pid), format!("{wc:?} · hijo {child_pid:?}"));
+        r.check(
+            "Ventana en un proceso hijo localizada",
+            wc.is_some_and(|w| Some(w.pid) == child_pid),
+            format!("{wc:?} · hijo {child_pid:?}"),
+        );
     }
 
     // 2. Minimizar, suspender varios segundos (Windows la sustituye por el «fantasma») y reanudar.
@@ -351,7 +384,8 @@ fn focus(r: &mut Report) {
     let mut stages = Vec::new();
     // Mismo criterio que el motor: se espera la ventana solo si la había al suspender.
     let wait = if hint.is_some() { Duration::from_secs(10) } else { Duration::from_millis(600) };
-    let out = nova_engine::recover_window(platform.as_ref(), &pa, pa.last().copied(), hint, wait, &never, &mut |st, _| stages.push(st.key()));
+    let out =
+        nova_engine::recover_window(platform.as_ref(), &pa, pa.last().copied(), hint, wait, &never, &mut |st, _| stages.push(st.key()));
     let fg_after = platform.foreground_pid();
     println!(
         "[INFO]  Etapas: {} · ventana {:?} · restaurada {} · responde {:?} · SetForegroundWindow {:?} (error {:?}) · primer plano antes PID {fg_before:?}, después PID {fg_after:?} · {} ms",
@@ -365,18 +399,34 @@ fn focus(r: &mut Report) {
     );
     if cfg!(windows) {
         let info = out.window.and_then(|w| platform.window_info(WindowRef(w.hwnd)));
-        r.check("Misma ventana recuperada tras la suspensión", out.window.map(|w| w.hwnd) == hint, format!("{:?} → {:?}", hint, out.window.map(|w| w.hwnd)));
+        r.check(
+            "Misma ventana recuperada tras la suspensión",
+            out.window.map(|w| w.hwnd) == hint,
+            format!("{:?} → {:?}", hint, out.window.map(|w| w.hwnd)),
+        );
         r.check("Ventana restaurada (visible y no minimizada)", info.is_some_and(|i| i.visible && !i.iconic), format!("{info:?}"));
-        r.check("Ventana responde tras reanudar", out.responsive == Some(true), format!("{:?} a los {:?} ms", out.responsive, out.responsive_ms));
+        r.check(
+            "Ventana responde tras reanudar",
+            out.responsive == Some(true),
+            format!("{:?} a los {:?} ms", out.responsive, out.responsive_ms),
+        );
         // Lo informado debe coincidir con Windows: nunca se declara un primer plano que no hay.
         let real = fg_after.is_some_and(|f| pa.contains(&f));
         let claimed = out.stage == nova_core::sessions::ResumeStage::ForegroundConfirmed;
-        r.check("Etapa de primer plano coherente con GetForegroundWindow", real == claimed, format!("etapa {} · primer plano real del juego: {real}", out.stage.key()));
+        r.check(
+            "Etapa de primer plano coherente con GetForegroundWindow",
+            real == claimed,
+            format!("etapa {} · primer plano real del juego: {real}", out.stage.key()),
+        );
         if !claimed {
             println!("[INFO]  Windows no concedió el primer plano a este laboratorio (no recibió tu última pulsación). En NOVA HUB lo pide la interfaz, que sí la recibe: compruébalo con «Reanudar» en la app.");
         }
     } else {
-        r.check("Sin ventanas: no se espera una ventana inexistente", out.stage == nova_core::sessions::ResumeStage::NoWindow && t0.elapsed() < Duration::from_secs(3), format!("{} ms", t0.elapsed().as_millis()));
+        r.check(
+            "Sin ventanas: no se espera una ventana inexistente",
+            out.stage == nova_core::sessions::ResumeStage::NoWindow && t0.elapsed() < Duration::from_secs(3),
+            format!("{} ms", t0.elapsed().as_millis()),
+        );
     }
     cleanup(&mut [&mut a, &mut b, &mut c], &all);
 }
@@ -431,7 +481,11 @@ fn hide(r: &mut Report) {
         main.is_some() && planned.len() == 2 && main.is_some_and(|m| planned.contains(&m)),
         format!("plan {planned:?} · principal {main:?} · ventanas sin dueño de A: {}", cands_a.len()),
     );
-    r.check("La ventana de herramientas no se elige (no está en Alt+Tab)", tool.is_some_and(|t| !planned.contains(&t)), format!("herramientas {tool:?}"));
+    r.check(
+        "La ventana de herramientas no se elige (no está en Alt+Tab)",
+        tool.is_some_and(|t| !planned.contains(&t)),
+        format!("herramientas {tool:?}"),
+    );
     r.check("Nunca se elige una ventana de otro juego (B)", other.is_some_and(|o| !planned.contains(&o)), format!("B {other:?}"));
 
     // 2. Mismo orden que el motor: minimizar, ocultar, congelar.
@@ -459,35 +513,66 @@ fn hide(r: &mut Report) {
         still.is_empty() && hidden_h.len() == 2 && gone_from_switcher(&hidden_h),
         format!("ocultas {hidden_h:?} en {hide_ms} ms · sin ocultar {:?}", still.iter().map(|w| w.hwnd).collect::<Vec<_>>()),
     );
-    r.check("La ventana del otro juego (B) sigue visible", other.and_then(info).is_some_and(|i| in_task_switcher(&i)), format!("{:?}", other.and_then(info)));
+    r.check(
+        "La ventana del otro juego (B) sigue visible",
+        other.and_then(info).is_some_and(|i| in_task_switcher(&i)),
+        format!("{:?}", other.and_then(info)),
+    );
     // 3. Varios segundos suspendido y oculto: sigue oculto (sin «fantasma» de Windows).
     let beat_before = beat(&da, "main");
     std::thread::sleep(Duration::from_secs(6));
     r.check("Tras 6 s suspendido sigue fuera de Alt+Tab (sin ventana «fantasma»)", gone_from_switcher(&hidden_h), "");
-    r.check("Congelado mientras está oculto (latido detenido)", beat(&da, "main") == beat_before && beat_before.is_some(), format!("{beat_before:?}"));
+    r.check(
+        "Congelado mientras está oculto (latido detenido)",
+        beat(&da, "main") == beat_before && beat_before.is_some(),
+        format!("{beat_before:?}"),
+    );
 
     // 4. Reanudar: procesos, ventanas visibles de nuevo y recuperación de foco existente.
     let rep = ctl.resume(&receipt);
     r.check("Procesos de A reanudados", rep.is_ok(), format!("{rep:?}"));
     let shown = nova_engine::unhide_windows(platform.as_ref(), &hidden, &pa, Duration::ZERO);
     let never = std::sync::atomic::AtomicBool::new(false);
-    let out = nova_engine::recover_window(platform.as_ref(), &pa, pa.last().copied(), main, Duration::from_secs(10), &never, &mut |_, _| {});
+    let out =
+        nova_engine::recover_window(platform.as_ref(), &pa, pa.last().copied(), main, Duration::from_secs(10), &never, &mut |_, _| {});
     std::thread::sleep(Duration::from_millis(300));
     r.check(
         "Reanudado: sus ventanas vuelven a Alt+Tab y a la barra de tareas",
         shown.shown == 2 && hidden_h.iter().all(|h| info(*h).is_some_and(|i| in_task_switcher(&i))),
         format!("mostradas {} · omitidas {} · {:?}", shown.shown, shown.skipped, hidden_h.iter().map(|h| info(*h)).collect::<Vec<_>>()),
     );
-    r.check("Ventana principal restaurada (no minimizada) y funcional", main.and_then(info).is_some_and(|i| i.visible && !i.iconic) && out.responsive == Some(true), format!("{:?} · responde {:?}", main.and_then(info), out.responsive));
+    r.check(
+        "Ventana principal restaurada (no minimizada) y funcional",
+        main.and_then(info).is_some_and(|i| i.visible && !i.iconic) && out.responsive == Some(true),
+        format!("{:?} · responde {:?}", main.and_then(info), out.responsive),
+    );
     let real = platform.foreground_pid().is_some_and(|f| pa.contains(&f));
     let claimed = out.stage == nova_core::sessions::ResumeStage::ForegroundConfirmed;
-    r.check("Primer plano coherente con GetForegroundWindow", real == claimed, format!("etapa {} · primer plano real del juego: {real}", out.stage.key()));
+    r.check(
+        "Primer plano coherente con GetForegroundWindow",
+        real == claimed,
+        format!("etapa {} · primer plano real del juego: {real}", out.stage.key()),
+    );
     std::thread::sleep(Duration::from_millis(500));
     let beat_after = beat(&da, "main");
-    r.check("Mismo proceso y estado conservado (el contador continúa)", matches!((beat_before, beat_after), (Some((p1, c1)), Some((p2, c2))) if p1 == p2 && c2 > c1), format!("{beat_before:?} → {beat_after:?}"));
-    let styles_ok = styles_before.iter().all(|(h, before)| platform.window_style(WindowRef(*h)).is_some_and(|s| styles_preserved(*before, (s.style, s.ex_style))));
-    r.check("Estilos de ventana intactos (WS_EX_APPWINDOW/TOOLWINDOW, etc.)", styles_ok, format!("{} ventanas comprobadas", styles_before.len()));
-    r.check("La ventana de herramientas no se ocultó (sigue siendo de herramientas)", tool.and_then(info).is_some_and(|i| i.visible && i.tool), format!("{:?}", tool.and_then(info)));
+    r.check(
+        "Mismo proceso y estado conservado (el contador continúa)",
+        matches!((beat_before, beat_after), (Some((p1, c1)), Some((p2, c2))) if p1 == p2 && c2 > c1),
+        format!("{beat_before:?} → {beat_after:?}"),
+    );
+    let styles_ok = styles_before
+        .iter()
+        .all(|(h, before)| platform.window_style(WindowRef(*h)).is_some_and(|s| styles_preserved(*before, (s.style, s.ex_style))));
+    r.check(
+        "Estilos de ventana intactos (WS_EX_APPWINDOW/TOOLWINDOW, etc.)",
+        styles_ok,
+        format!("{} ventanas comprobadas", styles_before.len()),
+    );
+    r.check(
+        "La ventana de herramientas no se ocultó (sigue siendo de herramientas)",
+        tool.and_then(info).is_some_and(|i| i.visible && i.tool),
+        format!("{:?}", tool.and_then(info)),
+    );
 
     // 5. Suspensión fallida: se ocultan y, como hace el motor ante el error, vuelven a verse.
     let plan = nova_engine::plan_hide(platform.as_ref(), &pa, main);
@@ -520,8 +605,9 @@ fn main() {
         }
         Some("qre") if args.len() >= 5 => qre(&mut r, &args[2], &args[3], &args[4]),
         Some("suspend-diag") => suspend_diag::run(&mut r, &args[2..]),
+        Some("power") => power::run(&mut r, &args[2..]),
         _ => {
-            eprintln!("uso: nova-qr-lab qr1 | focus | hide | engine | agent | qre <retroarch> <core> <rom> | suspend-diag <exe> [--repeat N] [--gap S] [--observe MS]");
+            eprintln!("uso: nova-qr-lab qr1 | focus | hide | engine | agent | qre <retroarch> <core> <rom> | suspend-diag <exe> [--repeat N] [--gap S] [--observe MS] | power prepare|verify <estado.json> [--expect preserved|lost]");
             std::process::exit(2);
         }
     }

@@ -29,10 +29,7 @@ async fn qr_state(e: &Arc<Engine>) -> Value {
 }
 
 async fn session(e: &Arc<Engine>, game: &str) -> Value {
-    qr_state(e).await["sessions"]
-        .as_array()
-        .and_then(|a| a.iter().find(|s| s["game_id"] == game).cloned())
-        .unwrap_or(Value::Null)
+    qr_state(e).await["sessions"].as_array().and_then(|a| a.iter().find(|s| s["game_id"] == game).cloned()).unwrap_or(Value::Null)
 }
 
 async fn wait_state(e: &Arc<Engine>, game: &str, state: &str, secs: u64) -> Value {
@@ -117,15 +114,24 @@ pub async fn run(r: &mut Report) {
 
     // 2. Cambiar a LabBeta: LabAlpha se suspende.
     let sw = e.handle(Request::SwitchTo { game_id: b.clone(), confirm_qr0: false }).await;
-    r.check("Cambiar a LabBeta (Switcher)", sw.is_ok(), format!("{}", sw.as_ref().map(|v| v["previous"]["action"].clone()).unwrap_or_else(|e| Value::String(e.message.clone()))));
+    r.check(
+        "Cambiar a LabBeta (Switcher)",
+        sw.is_ok(),
+        format!("{}", sw.as_ref().map(|v| v["previous"]["action"].clone()).unwrap_or_else(|e| Value::String(e.message.clone()))),
+    );
     let sa = session(&e, &a).await;
     r.check("LabAlpha suspendido", sa["state"] == "SUSPENDED", format!("estado {}", sa["state"]));
     // Fuera de Alt+Tab y de la barra de tareas mientras está suspendido, pero visible en NOVA.
-    let hidden: Vec<isize> = sa["hidden_windows"].as_array().map(|v| v.iter().filter_map(|w| w["hwnd"].as_i64().map(|h| h as isize)).collect()).unwrap_or_default();
+    let hidden: Vec<isize> = sa["hidden_windows"]
+        .as_array()
+        .map(|v| v.iter().filter_map(|w| w["hwnd"].as_i64().map(|h| h as isize)).collect())
+        .unwrap_or_default();
     if cfg!(windows) {
         let plat = nova_restore::native_platform();
         let out_of_switcher = !hidden.is_empty()
-            && hidden.iter().all(|h| plat.window_info(nova_restore::platform::WindowRef(*h)).is_some_and(|i| !nova_restore::window::in_task_switcher(&i)));
+            && hidden.iter().all(|h| {
+                plat.window_info(nova_restore::platform::WindowRef(*h)).is_some_and(|i| !nova_restore::window::in_task_switcher(&i))
+            });
         r.check("LabAlpha suspendido: fuera de Alt+Tab y de la barra de tareas", out_of_switcher, format!("ventanas ocultas {hidden:?}"));
     }
     let qr_now = e.handle(Request::QuickResumeState).await.unwrap_or_default();
@@ -147,7 +153,11 @@ pub async fn run(r: &mut Report) {
     let back = e.handle(Request::SwitchTo { game_id: a.clone(), confirm_qr0: false }).await;
     r.check("Volver a LabAlpha", back.is_ok(), format!("{:?}", back.as_ref().err()));
     let sa = session(&e, &a).await;
-    r.check("LabAlpha reanudado sin relanzar (mismo PID)", sa["state"] == "RUNNING" && pid_of(&sa) == Some(pid_a), format!("PID {pid_a} → {:?}", pid_of(&sa)));
+    r.check(
+        "LabAlpha reanudado sin relanzar (mismo PID)",
+        sa["state"] == "RUNNING" && pid_of(&sa) == Some(pid_a),
+        format!("PID {pid_a} → {:?}", pid_of(&sa)),
+    );
     // Proceso reanudado ≠ ventana recuperada: la etapa de la ventana debe ser una de las finales.
     let stage = sa["resume_stage"].as_str().unwrap_or("").to_string();
     let window_ok = if cfg!(windows) {
@@ -155,12 +165,18 @@ pub async fn run(r: &mut Report) {
     } else {
         stage == "NO_WINDOW"
     };
-    r.check("Ventana de LabAlpha localizada tras reanudar (etapa de ventana)", window_ok, format!("etapa {stage} · ventana {}", sa["main_hwnd"]));
+    r.check(
+        "Ventana de LabAlpha localizada tras reanudar (etapa de ventana)",
+        window_ok,
+        format!("etapa {stage} · ventana {}", sa["main_hwnd"]),
+    );
     if cfg!(windows) {
         tokio::time::sleep(Duration::from_millis(300)).await;
         let plat = nova_restore::native_platform();
         let back_in = !hidden.is_empty()
-            && hidden.iter().all(|h| plat.window_info(nova_restore::platform::WindowRef(*h)).is_some_and(|i| nova_restore::window::in_task_switcher(&i)));
+            && hidden.iter().all(|h| {
+                plat.window_info(nova_restore::platform::WindowRef(*h)).is_some_and(|i| nova_restore::window::in_task_switcher(&i))
+            });
         r.check(
             "LabAlpha reanudado: de vuelta en Alt+Tab y en la barra de tareas",
             back_in && sa["hidden_windows"].as_array().is_none_or(|v| v.is_empty()),
@@ -194,8 +210,11 @@ pub async fn run(r: &mut Report) {
     let st = e.handle(Request::QuickResumeState).await.unwrap_or(Value::Null);
     println!(
         "[INFO]  Suspendidos: {} · RAM residente retenida {} · comprometida {} · VRAM {} · margen comprometido {}",
-        st["native_suspended"], st["suspended_totals"]["working_set"], st["suspended_totals"]["commit"],
-        st["suspended_totals"]["vram_dedicated"], st["policy"]["commit_headroom_bytes"]
+        st["native_suspended"],
+        st["suspended_totals"]["working_set"],
+        st["suspended_totals"]["commit"],
+        st["suspended_totals"]["vram_dedicated"],
+        st["policy"]["commit_headroom_bytes"]
     );
     let b1 = beat(&beats[0], "main");
     tokio::time::sleep(Duration::from_millis(1200)).await;
@@ -204,7 +223,11 @@ pub async fn run(r: &mut Report) {
     // 4b. Tiempo de reanudación: profunda (working set recortado) frente a ligera.
     let deep = e.handle(Request::SessionResume { id: sid_a.clone() }).await;
     let deep_ms = deep.as_ref().ok().and_then(|v| v["resume_ms"].as_u64());
-    r.check("Reanudación tras suspensión profunda medida", deep_ms.is_some(), format!("{deep_ms:?} ms · RAM liberada antes: {}", sa["resident_ram_freed_bytes"]));
+    r.check(
+        "Reanudación tras suspensión profunda medida",
+        deep_ms.is_some(),
+        format!("{deep_ms:?} ms · RAM liberada antes: {}", sa["resident_ram_freed_bytes"]),
+    );
     let _ = e.handle(Request::QrSetDeep { enabled: false }).await;
     let light = e.handle(Request::SessionSuspend { id: sid_a.clone() }).await;
     let light_freed = light.as_ref().ok().map(|v| v["resident_ram_freed_bytes"].clone());
@@ -217,7 +240,11 @@ pub async fn run(r: &mut Report) {
     // 4c. Límite manual respetado.
     let _ = e.handle(Request::QrSetMaxSuspended { value: 1 }).await;
     let lim = e.handle(Request::SessionSuspend { id: sid_a.clone() }).await;
-    r.check("Límite manual de sesiones respetado", matches!(&lim, Err(x) if x.code == "LIMIT"), format!("{:?}", lim.err().map(|x| x.message)));
+    r.check(
+        "Límite manual de sesiones respetado",
+        matches!(&lim, Err(x) if x.code == "LIMIT"),
+        format!("{:?}", lim.err().map(|x| x.message)),
+    );
     let _ = e.handle(Request::QrSetMaxSuspended { value: 0 }).await;
     let _ = sid_b;
 
@@ -226,7 +253,11 @@ pub async fn run(r: &mut Report) {
     let e = engine(&root.join("data"));
     e.reconcile_sessions();
     let sb = session(&e, &b).await;
-    r.check("Tras reiniciar NOVA, la sesión suspendida sigue recuperable", sb["state"] == "SUSPENDED" && sb["recoverable"] == true, format!("{} recoverable={}", sb["state"], sb["recoverable"]));
+    r.check(
+        "Tras reiniciar NOVA, la sesión suspendida sigue recuperable",
+        sb["state"] == "SUSPENDED" && sb["recoverable"] == true,
+        format!("{} recoverable={}", sb["state"], sb["recoverable"]),
+    );
 
     // 6. Proceso principal suspendido terminado → sesión perdida.
     let pid_b = pid_of(&sb).unwrap_or(0);
@@ -277,7 +308,11 @@ pub async fn agent(r: &mut Report, set_hotkey: Option<&str>) {
     match client.call(Request::MetricsSnapshot).await {
         Ok(v) => {
             let s = &v["system"];
-            r.check("RAM y memoria comprometida medidas", s["ram_total_bytes"].is_u64() && s["commit_limit_bytes"].is_u64(), format!("{s}"));
+            r.check(
+                "RAM y memoria comprometida medidas",
+                s["ram_total_bytes"].is_u64() && s["commit_limit_bytes"].is_u64(),
+                format!("{s}"),
+            );
             println!("[INFO]  VRAM dedicada en uso (PDH): {}", s["gpu_dedicated_used_bytes"]);
             println!("[INFO]  Presión de memoria: {}", v["quick_resume"]["pressure"]);
         }
@@ -303,17 +338,15 @@ pub fn inspect(r: &mut Report, needle: &str) {
         return;
     }
     // Proceso principal: el ejecutable con ruta más larga (el binario del juego, no el lanzador).
-    let main = matched.iter().filter(|p| p.image.is_some()).max_by_key(|p| p.image.as_ref().map(String::len)).copied().unwrap_or(matched[0]);
+    let main =
+        matched.iter().filter(|p| p.image.is_some()).max_by_key(|p| p.image.as_ref().map(String::len)).copied().unwrap_or(matched[0]);
     let dir = main.image.as_deref().and_then(|i| std::path::Path::new(i).parent()).map(|d| d.to_path_buf());
     println!("[INFO]  Proceso principal: {}#{} · {}", main.name, main.pid, main.image.as_deref().unwrap_or("(ruta no disponible)"));
     let roots: Vec<u32> = matched.iter().map(|p| p.pid).collect();
     let dir_s = dir.as_ref().map(|d| d.display().to_string());
     let specific = dir_s.as_deref().filter(|d| nova_restore::tree::folder_is_specific(d));
     let tree = nova_restore::tree::game_tree(&snap, specific, &roots);
-    println!(
-        "[INFO]  Árbol del juego: {}",
-        tree.iter().map(|p| format!("{}#{}", p.name, p.pid)).collect::<Vec<_>>().join(", ")
-    );
+    println!("[INFO]  Árbol del juego: {}", tree.iter().map(|p| format!("{}#{}", p.name, p.pid)).collect::<Vec<_>>().join(", "));
     let folder_ac = dir.as_deref().map(nova_restore::compat::detect_anticheat).unwrap_or_default();
     println!("[INFO]  Anticheat por carpeta ({}): {:?}", dir_s.as_deref().unwrap_or("?"), folder_ac);
     let running_ac = nova_restore::compat::anticheat_for_game(&snap, &tree);

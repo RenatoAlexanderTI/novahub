@@ -146,7 +146,12 @@ pub fn evaluate(pre: &HashMap<u32, PreThread>, tree: &[u32], samples: &[Sample])
     }
     let span = samples.last().map(|s| s.at_ms).unwrap_or(0).saturating_sub(samples[0].at_ms);
     if span < MIN_OBSERVATION_MS {
-        return Err(Rejection::unknown("WINDOW_TOO_SHORT", None, None, format!("observación de {span} ms; se necesitan {MIN_OBSERVATION_MS} ms")));
+        return Err(Rejection::unknown(
+            "WINDOW_TOO_SHORT",
+            None,
+            None,
+            format!("observación de {span} ms; se necesitan {MIN_OBSERVATION_MS} ms"),
+        ));
     }
     if pre.is_empty() {
         return Err(Rejection::unknown("NO_INITIAL_SNAPSHOT", None, None, "no hay foto de los hilos anterior a la suspensión"));
@@ -157,7 +162,12 @@ pub fn evaluate(pre: &HashMap<u32, PreThread>, tree: &[u32], samples: &[Sample])
         }
         for pid in tree {
             if !s.threads.iter().any(|t| t.detail.pid == *pid) {
-                return Err(Rejection::new("PROCESS_WITHOUT_THREADS", None, Some(*pid), format!("el proceso {pid} no tiene hilos en la muestra {i} (terminó o no se pudo leer)")));
+                return Err(Rejection::new(
+                    "PROCESS_WITHOUT_THREADS",
+                    None,
+                    Some(*pid),
+                    format!("el proceso {pid} no tiene hilos en la muestra {i} (terminó o no se pudo leer)"),
+                ));
             }
         }
     }
@@ -170,25 +180,45 @@ pub fn evaluate(pre: &HashMap<u32, PreThread>, tree: &[u32], samples: &[Sample])
         // 1. Ningún hilo desaparece entre muestras (un árbol suspendido no termina hilos).
         if let Some(gone) = prev.keys().find(|t| !tids.contains(t)) {
             let pid = prev[gone].detail.pid;
-            return Err(Rejection::new("THREAD_GONE", Some(*gone), Some(pid), format!("el hilo {gone} dejó de existir durante la observación (muestra {i})")));
+            return Err(Rejection::new(
+                "THREAD_GONE",
+                Some(*gone),
+                Some(pid),
+                format!("el hilo {gone} dejó de existir durante la observación (muestra {i})"),
+            ));
         }
         for t in &s.threads {
             let d = &t.detail;
             // 2. Del árbol.
             if !tree.contains(&d.pid) {
-                return Err(Rejection::new("WRONG_PROCESS", Some(d.tid), Some(d.pid), format!("el hilo {} es del proceso {}, que no es del árbol", d.tid, d.pid)));
+                return Err(Rejection::new(
+                    "WRONG_PROCESS",
+                    Some(d.tid),
+                    Some(d.pid),
+                    format!("el hilo {} es del proceso {}, que no es del árbol", d.tid, d.pid),
+                ));
             }
             let before = prev.get(&d.tid).copied();
             if let Some(b) = before {
                 if b.detail.pid != d.pid || b.detail.create_time != d.create_time {
-                    return Err(Rejection::new("WRONG_PROCESS", Some(d.tid), Some(d.pid), format!("el TID {} pasó a ser otro hilo durante la observación", d.tid)));
+                    return Err(Rejection::new(
+                        "WRONG_PROCESS",
+                        Some(d.tid),
+                        Some(d.pid),
+                        format!("el TID {} pasó a ser otro hilo durante la observación", d.tid),
+                    ));
                 }
             }
             if d.suspended_wait() {
                 // Un hilo que llega a «suspendido» no puede haber ejecutado código de usuario.
                 if let Some(b) = before {
                     if d.user_time > b.detail.user_time {
-                        return Err(Rejection::new("USER_CPU", Some(d.tid), Some(d.pid), format!("el hilo {} consumió CPU de usuario antes de quedar suspendido", d.tid)));
+                        return Err(Rejection::new(
+                            "USER_CPU",
+                            Some(d.tid),
+                            Some(d.pid),
+                            format!("el hilo {} consumió CPU de usuario antes de quedar suspendido", d.tid),
+                        ));
                     }
                 }
                 continue;
@@ -196,18 +226,38 @@ pub fn evaluate(pre: &HashMap<u32, PreThread>, tree: &[u32], samples: &[Sample])
             // Hilo NO verificado.
             // 9. Uno nuevo (no estaba al principio de la observación o no estaba en la foto inicial).
             if i > 0 && !first_tids.contains(&d.tid) {
-                return Err(Rejection::new("NEW_THREAD", Some(d.tid), Some(d.pid), format!("apareció el hilo {} sin suspender durante la observación", d.tid)));
+                return Err(Rejection::new(
+                    "NEW_THREAD",
+                    Some(d.tid),
+                    Some(d.pid),
+                    format!("apareció el hilo {} sin suspender durante la observación", d.tid),
+                ));
             }
             // 9. Un hilo verificado no puede dejar de estarlo.
             if before.is_some_and(|b| b.detail.suspended_wait()) {
-                return Err(Rejection::new("VERIFIED_REGRESSED", Some(d.tid), Some(d.pid), format!("el hilo {} estaba suspendido y dejó de estarlo", d.tid)));
+                return Err(Rejection::new(
+                    "VERIFIED_REGRESSED",
+                    Some(d.tid),
+                    Some(d.pid),
+                    format!("el hilo {} estaba suspendido y dejó de estarlo", d.tid),
+                ));
             }
             // 3. Presente en la foto inicial, mismo proceso y misma hora de creación.
             let Some(p) = pre.get(&d.tid) else {
-                return Err(Rejection::new("NOT_IN_INITIAL", Some(d.tid), Some(d.pid), format!("el hilo {} no estaba en la enumeración inicial (es nuevo y no está suspendido)", d.tid)));
+                return Err(Rejection::new(
+                    "NOT_IN_INITIAL",
+                    Some(d.tid),
+                    Some(d.pid),
+                    format!("el hilo {} no estaba en la enumeración inicial (es nuevo y no está suspendido)", d.tid),
+                ));
             };
             if p.pid != d.pid || p.create_time != d.create_time {
-                return Err(Rejection::new("NOT_IN_INITIAL", Some(d.tid), Some(d.pid), format!("el TID {} es de otro hilo distinto del de la enumeración inicial", d.tid)));
+                return Err(Rejection::new(
+                    "NOT_IN_INITIAL",
+                    Some(d.tid),
+                    Some(d.pid),
+                    format!("el TID {} es de otro hilo distinto del de la enumeración inicial", d.tid),
+                ));
             }
             // 5. Espera del núcleo conocida y estable.
             if d.state != STATE_WAITING {
@@ -223,7 +273,12 @@ pub fn evaluate(pre: &HashMap<u32, PreThread>, tree: &[u32], samples: &[Sample])
                     "WAIT_REASON_NOT_ACCEPTED",
                     Some(d.tid),
                     Some(d.pid),
-                    format!("el hilo {} espera por {} ({}), que no es una espera del núcleo aceptada", d.tid, wait_name(d.wait_reason), d.wait_reason),
+                    format!(
+                        "el hilo {} espera por {} ({}), que no es una espera del núcleo aceptada",
+                        d.tid,
+                        wait_name(d.wait_reason),
+                        d.wait_reason
+                    ),
                 ));
             }
             if let Some(b) = before {
@@ -237,13 +292,28 @@ pub fn evaluate(pre: &HashMap<u32, PreThread>, tree: &[u32], samples: &[Sample])
                 }
                 // 6, 7, 8. Sin actividad.
                 if d.user_time > b.detail.user_time {
-                    return Err(Rejection::new("USER_CPU", Some(d.tid), Some(d.pid), format!("la CPU de usuario del hilo {} aumentó", d.tid)));
+                    return Err(Rejection::new(
+                        "USER_CPU",
+                        Some(d.tid),
+                        Some(d.pid),
+                        format!("la CPU de usuario del hilo {} aumentó", d.tid),
+                    ));
                 }
                 if d.kernel_time > b.detail.kernel_time {
-                    return Err(Rejection::new("KERNEL_CPU", Some(d.tid), Some(d.pid), format!("la CPU de núcleo del hilo {} aumentó", d.tid)));
+                    return Err(Rejection::new(
+                        "KERNEL_CPU",
+                        Some(d.tid),
+                        Some(d.pid),
+                        format!("la CPU de núcleo del hilo {} aumentó", d.tid),
+                    ));
                 }
                 if d.context_switches > b.detail.context_switches {
-                    return Err(Rejection::new("CONTEXT_SWITCHES", Some(d.tid), Some(d.pid), format!("los cambios de contexto del hilo {} aumentaron", d.tid)));
+                    return Err(Rejection::new(
+                        "CONTEXT_SWITCHES",
+                        Some(d.tid),
+                        Some(d.pid),
+                        format!("los cambios de contexto del hilo {} aumentaron", d.tid),
+                    ));
                 }
             }
             // 4. Contador leído, ≥ 1 y mayor que el inicial.
@@ -252,13 +322,22 @@ pub fn evaluate(pre: &HashMap<u32, PreThread>, tree: &[u32], samples: &[Sample])
                     "COUNT_UNREADABLE",
                     Some(d.tid),
                     Some(d.pid),
-                    format!("no se pudo leer el contador de suspensión del hilo {}: {}", d.tid, t.suspend_count_error.as_deref().unwrap_or("sin dato")),
+                    format!(
+                        "no se pudo leer el contador de suspensión del hilo {}: {}",
+                        d.tid,
+                        t.suspend_count_error.as_deref().unwrap_or("sin dato")
+                    ),
                 ));
             };
             let before_count = match &p.suspend_count {
                 Ok(c) => *c,
                 Err(e) => {
-                    return Err(Rejection::unknown("INITIAL_COUNT_UNREADABLE", Some(d.tid), Some(d.pid), format!("no se pudo leer el contador inicial del hilo {}: {e}", d.tid)))
+                    return Err(Rejection::unknown(
+                        "INITIAL_COUNT_UNREADABLE",
+                        Some(d.tid),
+                        Some(d.pid),
+                        format!("no se pudo leer el contador inicial del hilo {}: {e}", d.tid),
+                    ))
                 }
             };
             if now < 1 || now <= before_count {
@@ -266,7 +345,10 @@ pub fn evaluate(pre: &HashMap<u32, PreThread>, tree: &[u32], samples: &[Sample])
                     "COUNT_NOT_INCREASED",
                     Some(d.tid),
                     Some(d.pid),
-                    format!("el contador de suspensión del hilo {} es {now} (antes {before_count}): la petición de suspensión no consta", d.tid),
+                    format!(
+                        "el contador de suspensión del hilo {} es {now} (antes {before_count}): la petición de suspensión no consta",
+                        d.tid
+                    ),
                 ));
             }
         }
@@ -297,7 +379,12 @@ pub fn evaluate(pre: &HashMap<u32, PreThread>, tree: &[u32], samples: &[Sample])
         .collect();
     // Límite de alcance.
     if pending.len() > MAX_PENDING_TOTAL {
-        return Err(Rejection::new("TOO_MANY_PENDING", None, None, format!("{} hilos sin suspender (máximo {MAX_PENDING_TOTAL})", pending.len())));
+        return Err(Rejection::new(
+            "TOO_MANY_PENDING",
+            None,
+            None,
+            format!("{} hilos sin suspender (máximo {MAX_PENDING_TOTAL})", pending.len()),
+        ));
     }
     for pid in tree {
         let total = last.threads.iter().filter(|t| t.detail.pid == *pid).count();
@@ -320,17 +407,35 @@ mod tests {
 
     /// Hilo con valores por defecto: Waiting/Suspended (verificado).
     fn d(tid: u32, pid: u32) -> ThreadDetail {
-        ThreadDetail { tid, pid, create_time: 1000 + tid as u64, kernel_time: 0, user_time: 0, wait_time: 7, context_switches: 1, priority: 8, state: 5, wait_reason: 5 }
+        ThreadDetail {
+            tid,
+            pid,
+            create_time: 1000 + tid as u64,
+            kernel_time: 0,
+            user_time: 0,
+            wait_time: 7,
+            context_switches: 1,
+            priority: 8,
+            state: 5,
+            wait_reason: 5,
+        }
     }
     fn ok(d: ThreadDetail) -> SampledThread {
         SampledThread { detail: d, suspend_count: None, suspend_count_error: None }
     }
     /// Hilo en Waiting/Executive con contador `count`.
     fn kw(tid: u32, pid: u32, count: Option<u32>) -> SampledThread {
-        SampledThread { detail: ThreadDetail { wait_reason: 0, ..d(tid, pid) }, suspend_count: count, suspend_count_error: count.is_none().then(|| "OpenThread: 5".to_string()) }
+        SampledThread {
+            detail: ThreadDetail { wait_reason: 0, ..d(tid, pid) },
+            suspend_count: count,
+            suspend_count_error: count.is_none().then(|| "OpenThread: 5".to_string()),
+        }
     }
     fn pre_of(threads: &[(u32, u32)]) -> HashMap<u32, PreThread> {
-        threads.iter().map(|(tid, pid)| (*tid, PreThread { tid: *tid, pid: *pid, create_time: 1000 + *tid as u64, suspend_count: Ok(0) })).collect()
+        threads
+            .iter()
+            .map(|(tid, pid)| (*tid, PreThread { tid: *tid, pid: *pid, create_time: 1000 + *tid as u64, suspend_count: Ok(0) }))
+            .collect()
     }
     /// Árbol: proceso 1 con 8 hilos (10..18) y proceso 2 con 11 hilos (20..31); 20 y 21 pendientes.
     fn base() -> (HashMap<u32, PreThread>, Vec<u32>, Vec<SampledThread>) {
@@ -433,7 +538,15 @@ mod tests {
 
     #[test]
     fn rejects_unknown_or_user_mode_wait_states() {
-        for (state, reason, expect) in [(2, 0, "NOT_WAITING"), (1, 0, "NOT_WAITING"), (6, 0, "NOT_WAITING"), (5, 6, "WAIT_REASON_NOT_ACCEPTED"), (5, 15, "WAIT_REASON_NOT_ACCEPTED"), (5, 99, "WAIT_REASON_NOT_ACCEPTED"), (5, 12, "WAIT_REASON_NOT_ACCEPTED")] {
+        for (state, reason, expect) in [
+            (2, 0, "NOT_WAITING"),
+            (1, 0, "NOT_WAITING"),
+            (6, 0, "NOT_WAITING"),
+            (5, 6, "WAIT_REASON_NOT_ACCEPTED"),
+            (5, 15, "WAIT_REASON_NOT_ACCEPTED"),
+            (5, 99, "WAIT_REASON_NOT_ACCEPTED"),
+            (5, 12, "WAIT_REASON_NOT_ACCEPTED"),
+        ] {
             let (pre, tree, mut th) = base();
             let t = th.iter_mut().find(|t| t.detail.tid == 20).unwrap();
             t.detail.state = state;
@@ -471,7 +584,11 @@ mod tests {
         assert_eq!(code(evaluate(&pre, &tree, &s)), "NEW_THREAD");
         // Nuevo desde la primera muestra, sin suspender: no estaba en la enumeración inicial.
         let (pre, tree, mut th) = base();
-        th.push(SampledThread { detail: ThreadDetail { state: 2, wait_reason: 0, ..d(41, 1) }, suspend_count: Some(0), suspend_count_error: None });
+        th.push(SampledThread {
+            detail: ThreadDetail { state: 2, wait_reason: 0, ..d(41, 1) },
+            suspend_count: Some(0),
+            suspend_count_error: None,
+        });
         assert_eq!(code(evaluate(&pre, &tree, &samples(&th, &[600, 900]))), "NOT_IN_INITIAL");
         // Un hilo suspendido que deja de estarlo.
         let (pre, tree, th) = base();
@@ -514,7 +631,8 @@ mod tests {
         let mut ids: Vec<(u32, u32)> = (100..140).map(|t| (t, 3)).collect();
         ids.extend((200..240).map(|t| (t, 4)));
         let pre = pre_of(&ids);
-        let th: Vec<_> = ids.iter().map(|(t, p)| if [100, 101, 102, 200, 201].contains(t) { kw(*t, *p, Some(1)) } else { ok(d(*t, *p)) }).collect();
+        let th: Vec<_> =
+            ids.iter().map(|(t, p)| if [100, 101, 102, 200, 201].contains(t) { kw(*t, *p, Some(1)) } else { ok(d(*t, *p)) }).collect();
         let e = evaluate(&pre, &[3, 4], &samples(&th, &[600, 900])).unwrap_err();
         assert_eq!((e.code.as_str(), e.pid), ("TOO_MANY_PENDING", None));
     }

@@ -16,29 +16,34 @@ fn engine(data: &Path) -> Arc<Engine> {
     Engine::new(dirs, db, vec![Arc::new(SteamProvider::with_root(data.join("no-steam")))])
 }
 
+/// Pone en `exe` un proceso que duerme 120 s y devuelve sus argumentos. Normalmente es una copia de
+/// `sleep`; con coreutils multillamada (uutils, p. ej. Ubuntu 26.04) el binario elige la utilidad por
+/// su nombre y, renombrado como el juego, no arranca. Entonces se usa una copia de `python3` que
+/// duerme: también es un único proceso dentro de la carpeta del juego y con su nombre.
+fn install_sleeper(exe: &Path) -> Vec<String> {
+    fs::copy("/bin/sleep", exe).unwrap();
+    // `NOVA_TEST_PY_SLEEPER=1` fuerza la alternativa para probarla en un sistema con GNU coreutils.
+    if std::env::var_os("NOVA_TEST_PY_SLEEPER").is_none()
+        && std::process::Command::new(exe).arg("0").stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
+    {
+        return vec!["120".into()];
+    }
+    fs::copy("/usr/bin/python3", exe).unwrap();
+    vec!["-I".into(), "-c".into(), "import time; time.sleep(120)".into()]
+}
+
 /// Copia `sleep` a `<root>/Games/<name>/<name>` y lo registra como juego personalizado.
 /// (Se inserta directamente: la validación de la UI exige un ejecutable PE de Windows.)
 async fn add_game(e: &Arc<Engine>, root: &Path, name: &str) -> String {
     let dir = root.join("Games").join(name);
     fs::create_dir_all(&dir).unwrap();
     let exe = dir.join(name);
-    fs::copy("/bin/sleep", &exe).unwrap();
-    let launch = nova_core::library::LaunchSpec::Executable {
-        path: exe.display().to_string(),
-        args: vec!["120".into()],
-        working_dir: None,
-    };
+    let args = install_sleeper(&exe);
+    let launch = nova_core::library::LaunchSpec::Executable { path: exe.display().to_string(), args, working_dir: None };
     let dir_s = dir.display().to_string();
     let id = e
         .with_db(|db| {
-            db.library().insert_custom(
-                name,
-                &launch,
-                Some(&dir_s),
-                nova_core::library::LauncherRequirement::Unknown,
-                None,
-                now(),
-            )
+            db.library().insert_custom(name, &launch, Some(&dir_s), nova_core::library::LauncherRequirement::Unknown, None, now())
         })
         .unwrap();
     let report = nova_restore::compat::preliminary_report(Some(&dir), now());
@@ -232,8 +237,12 @@ async fn restart_reconciliation_and_reboot_detection() {
     assert!(e.has_live_sessions());
     drop(e);
 
-    // Simula un reinicio de Windows cambiando el arranque registrado (el proceso sigue vivo
-    // aquí, pero tras un reinicio real no existiría): la sesión se marca perdida por reinicio.
+    // Simula un reinicio de Windows: tras un reinicio real el proceso no existe y el arranque
+    // registrado no coincide. (Si el proceso siguiera vivo con la misma identidad, no podría
+    // venir de un arranque anterior y la sesión se conservaría: ver
+    // `reconcile_keeps_live_sessions_even_if_boot_time_differs`.)
+    kill(pid);
+    tokio::time::sleep(Duration::from_millis(200)).await;
     {
         let db = Database::open(&data.join("nova.db")).unwrap();
         let mut sess = db.sessions().find(&SessionId(id.clone())).unwrap().unwrap();
@@ -292,12 +301,10 @@ async fn qre_real_retroarch_save_quit_restore() {
     let parts: Vec<&str> = spec.split('|').collect();
     let (ra, core, rom) = (parts[0], parts[1], parts[2]);
     let t = tempfile::tempdir().unwrap();
-    let e = engine(&t.path().join("data"));
-    let launch = nova_core::library::LaunchSpec::Executable {
-        path: ra.into(),
-        args: vec!["-L".into(), core.into(), rom.into()],
-        working_dir: None,
-    };
+    let data = t.path().join("data");
+    let e = engine(&data);
+    let launch =
+        nova_core::library::LaunchSpec::Executable { path: ra.into(), args: vec!["-L".into(), core.into(), rom.into()], working_dir: None };
     let id = e
         .with_db(|db| db.library().insert_custom("Retro", &launch, None, nova_core::library::LauncherRequirement::Unknown, None, now()))
         .unwrap()
@@ -316,6 +323,19 @@ async fn qre_real_retroarch_save_quit_restore() {
     assert!(saved["checkpoint"]["sha256"].as_str().unwrap().len() == 64);
     assert!(!Path::new(&format!("/proc/{pid}")).exists() || proc_state(pid) == 'Z', "RetroArch cerrado");
 
+    // «Apagado completo»: el agente desaparece y el siguiente arranca en otro arranque de
+    // Windows (boot_time distinto). El estado guardado sigue disponible y verificable.
+    drop(e);
+    {
+        let db = Database::open(&data.join("nova.db")).unwrap();
+        let mut sess = db.sessions().find(&SessionId(sid.clone())).unwrap().unwrap();
+        sess.boot_time = sess.boot_time.map(|b| b - 86_400);
+        db.sessions().save(&sess, Some(sess.state), None, now()).unwrap();
+    }
+    let e = engine(&data);
+    e.reconcile_sessions();
+    assert_eq!(session_of(&e, &id).await["state"], "SAVED", "el checkpoint sobrevive al «apagado»");
+
     // Restaurar = nuevo proceso + carga confirmada por RetroArch.
     let back = e.handle(Request::SessionResume { id: sid.clone() }).await.unwrap();
     assert_eq!(back["state"], "RUNNING", "{back}");
@@ -324,18 +344,37 @@ async fn qre_real_retroarch_save_quit_restore() {
     let ev = e.handle(Request::SessionEvents { id: sid.clone() }).await.unwrap();
     assert!(ev.to_string().contains("confirmado por el emulador"));
 
-    // Guardar otra vez y dañar el archivo: la restauración se niega.
+    // QR-P: guardar otra vez y dañar la copia de trabajo del emulador: se repone desde el
+    // almacén de checkpoints (copia verificada + manifiesto) y la restauración sigue adelante.
     let saved = e.handle(Request::SessionSuspend { id: sid.clone() }).await.unwrap();
     let path = saved["checkpoint"]["path"].as_str().unwrap().to_string();
+    let store = e.checkpoint_store(&nova_core::sessions::SessionId(sid.clone()));
+    let manifest = store.latest_valid().expect("checkpoint verificado en el almacén");
+    assert_eq!(manifest.sha256, saved["checkpoint"]["sha256"].as_str().unwrap());
+    assert_eq!(manifest.adapter, "retroarch");
     let mut bytes = fs::read(&path).unwrap();
     bytes[0] ^= 0xFF;
-    fs::write(&path, bytes).unwrap();
+    fs::write(&path, &bytes).unwrap();
+    let back = e.handle(Request::SessionResume { id: sid.clone() }).await.unwrap();
+    assert_eq!(back["state"], "RUNNING", "reparado desde el almacén: {back}");
+
+    // Si también se daña la copia del almacén, la restauración se niega (nunca se carga un
+    // estado no verificado).
+    let saved = e.handle(Request::SessionSuspend { id: sid.clone() }).await.unwrap();
+    let path = saved["checkpoint"]["path"].as_str().unwrap().to_string();
+    let manifest = store.latest_valid().unwrap();
+    for f in [std::path::PathBuf::from(&path), store.dir().join(&manifest.file)] {
+        let mut bytes = fs::read(&f).unwrap();
+        bytes[0] ^= 0xFF;
+        fs::write(&f, bytes).unwrap();
+    }
     let err = e.handle(Request::SessionResume { id: sid.clone() }).await.unwrap_err();
     assert_eq!(err.code, "CHECKPOINT_CORRUPT");
     let s = session_of(&e, &id).await;
     assert_eq!(s["failure"], "CORRUPT");
     e.handle(Request::SessionDiscard { id: sid, confirm: true }).await.unwrap();
     assert!(!Path::new(&path).exists());
+    assert!(!store.dir().exists(), "descartar borra también el almacén");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -521,7 +560,13 @@ async fn compatibility_classification_end_to_end() {
     let ga = GameId(a.clone());
 
     // 1. Bloqueo heredado de la versión anterior tras un único fallo → migrado, no bloquea.
-    e.with_db(|db| db.settings().set(&format!("qr.blocked.{a}"), "La suspensión no fue segura (el proceso auxiliar x.exe (#1) no quedó completamente suspendido (9/11 hilos)). NOVA la canceló…")).unwrap();
+    e.with_db(|db| {
+        db.settings().set(
+            &format!("qr.blocked.{a}"),
+            "La suspensión no fue segura (el proceso auxiliar x.exe (#1) no quedó completamente suspendido (9/11 hilos)). NOVA la canceló…",
+        )
+    })
+    .unwrap();
     e.reconcile_sessions();
     assert!(e.with_db(|db| db.settings().get(&format!("qr.blocked.{a}"))).unwrap().is_none());
     let c = e.handle(Request::QrGameCompat { game_id: a.clone() }).await.unwrap();
@@ -551,7 +596,8 @@ async fn compatibility_classification_end_to_end() {
     let gb = GameId(b.clone());
     let mut h = History::default();
     for (i, sess) in ["s1", "s1", "s2"].iter().enumerate() {
-        let mut x = Attempt::new(now() - 10 + i as i64, Some(sess.to_string()), Outcome::PartialSuspension, "crs-handler.exe no quedó suspendido");
+        let mut x =
+            Attempt::new(now() - 10 + i as i64, Some(sess.to_string()), Outcome::PartialSuspension, "crs-handler.exe no quedó suspendido");
         x.process = Some("crs-handler.exe".into());
         x.kind = Some("USER_CPU".into());
         h.attempts.push(x);
@@ -575,4 +621,178 @@ async fn compatibility_classification_end_to_end() {
     assert_eq!(s["tier"], "QR1");
     kill(s["processes"][0]["pid"].as_u64().unwrap());
     let _ = (ga, gb);
+}
+
+/// R1: si el juego destino no llega a abrirse, el juego que el cambio suspendió se reanuda y el
+/// error lo dice (el usuario nunca se queda sin juego en marcha).
+#[tokio::test(flavor = "multi_thread")]
+async fn switch_rolls_back_when_the_target_fails_to_launch() {
+    let t = tempfile::tempdir().unwrap();
+    let e = engine(&t.path().join("data"));
+    let a = add_game(&e, t.path(), "alpha").await;
+    let b = add_game(&e, t.path(), "broken").await;
+    // El ejecutable del destino desaparece después de registrarlo: el lanzamiento fallará.
+    fs::remove_file(t.path().join("Games").join("broken").join("broken")).unwrap();
+
+    e.handle(Request::GameLaunch { id: a.clone() }).await.unwrap();
+    let sa = wait_state(&e, &a, "RUNNING").await;
+    let pid_a = sa["processes"][0]["pid"].as_u64().unwrap();
+
+    let err = e.handle(Request::SwitchTo { game_id: b.clone(), confirm_qr0: false }).await.unwrap_err();
+    let data = err.data.clone().expect("el error informa del juego anterior");
+    assert_eq!(data["previous_restored"], true, "{err:?}");
+    assert_eq!(data["previous_session"], sa["id"]);
+    assert!(err.message.contains("Se reanudó el juego anterior"), "{}", err.message);
+    let sa = session_of(&e, &a).await;
+    assert_eq!(sa["state"], "RUNNING");
+    assert_eq!(proc_state(pid_a), 'S', "alpha vuelve a ejecutarse");
+    assert_eq!(qr(&e).await["native_suspended"], 0);
+    kill(pid_a);
+}
+
+/// R5: «no suspender nunca» se guarda, se informa y bloquea la suspensión sin cerrar el juego.
+#[tokio::test(flavor = "multi_thread")]
+async fn never_suspend_preference_blocks_suspension() {
+    let t = tempfile::tempdir().unwrap();
+    let e = engine(&t.path().join("data"));
+    let a = add_game(&e, t.path(), "alpha").await;
+    let r = e.handle(Request::QrSetNever { game_id: a.clone(), never: true }).await.unwrap();
+    assert_eq!(r["never"], true);
+    assert_eq!(e.handle(Request::QrGameCompat { game_id: a.clone() }).await.unwrap()["never"], true);
+
+    e.handle(Request::GameLaunch { id: a.clone() }).await.unwrap();
+    let sa = wait_state(&e, &a, "RUNNING").await;
+    let pid_a = sa["processes"][0]["pid"].as_u64().unwrap();
+    let err = e.handle(Request::SessionSuspend { id: sa["id"].as_str().unwrap().to_string() }).await.unwrap_err();
+    assert_eq!(err.code, "USER_BLOCKED", "{err:?}");
+    assert_eq!(proc_state(pid_a), 'S');
+    assert_eq!(session_of(&e, &a).await["state"], "RUNNING");
+
+    e.handle(Request::QrSetNever { game_id: a.clone(), never: false }).await.unwrap();
+    assert_eq!(e.handle(Request::QrGameCompat { game_id: a.clone() }).await.unwrap()["never"], false);
+    kill(pid_a);
+}
+
+/// QR-S: Windows suspende/hiberna el equipo con una sesión suspendida y otra en marcha. Al volver,
+/// la suspendida sigue siendo la misma (PID + creación) y se puede reanudar; la que se cerró
+/// durante la suspensión se marca como perdida. Nada se reanuda solo.
+#[tokio::test(flavor = "multi_thread")]
+async fn system_sleep_preserves_sessions_and_reports_losses() {
+    use crate::recovery::PowerSignal;
+    let t = tempfile::tempdir().unwrap();
+    let e = engine(&t.path().join("data"));
+    let a = add_game(&e, t.path(), "alpha").await;
+    let b = add_game(&e, t.path(), "beta").await;
+    e.handle(Request::GameLaunch { id: a.clone() }).await.unwrap();
+    let sa = wait_state(&e, &a, "RUNNING").await;
+    let pid_a = sa["processes"][0]["pid"].as_u64().unwrap();
+    e.handle(Request::SwitchTo { game_id: b.clone(), confirm_qr0: false }).await.unwrap();
+    let sb = wait_state(&e, &b, "RUNNING").await;
+    let pid_b = sb["processes"][0]["pid"].as_u64().unwrap();
+    assert_eq!(session_of(&e, &a).await["state"], "SUSPENDED");
+
+    let r = e.on_power(PowerSignal::Suspending).await;
+    assert_eq!(r["sessions"], 2);
+    assert_eq!(session_of(&e, &a).await["continuity"], "SYSTEM_SUSPENDED");
+    assert_eq!(e.handle(Request::PowerState).await.unwrap()["phase"], "SYSTEM_SUSPENDING");
+    // Durante la transición el vigilante no actúa.
+    e.watch_tick().await;
+    assert_eq!(proc_state(pid_a), 'T');
+
+    // beta se cierra «durante la hibernación».
+    kill(pid_b);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let r = e.on_power(PowerSignal::Resumed).await;
+    assert_eq!(r["scenario"], "SYSTEM_RESUME");
+    assert_eq!((r["preserved"].as_u64(), r["lost"].as_u64()), (Some(1), Some(1)), "{r}");
+
+    let sa = session_of(&e, &a).await;
+    assert_eq!(sa["state"], "SUSPENDED", "no se reanuda sola");
+    assert_eq!(sa["continuity"], "PRESERVED");
+    assert_eq!(proc_state(pid_a), 'T');
+    let beta_id = nova_core::sessions::SessionId(sb["id"].as_str().unwrap().to_string());
+    let beta = e.with_db(|db| db.sessions().get(&beta_id)).unwrap();
+    assert_eq!(beta.state, SessionState::Ended);
+    assert_eq!(beta.continuity, Some(nova_core::sessions::Continuity::Lost));
+
+    let ps = e.handle(Request::PowerState).await.unwrap();
+    assert_eq!(ps["phase"], "NORMAL");
+    let kinds: Vec<&str> = ps["events"].as_array().unwrap().iter().filter_map(|x| x["kind"].as_str()).collect();
+    assert_eq!(&kinds[..3], ["RECONCILED", "SYSTEM_RESUMED", "SYSTEM_SUSPENDING"], "{kinds:?}");
+    assert_eq!(ps["last_recovery"]["preserved"], 1);
+
+    // La sesión conservada se reanuda con el mismo proceso.
+    e.handle(Request::SwitchTo { game_id: a.clone(), confirm_qr0: false }).await.unwrap();
+    let sa = session_of(&e, &a).await;
+    assert_eq!(sa["state"], "RUNNING");
+    assert_eq!(sa["processes"][0]["pid"].as_u64().unwrap(), pid_a);
+    assert_eq!(proc_state(pid_a), 'S');
+    kill(pid_a);
+}
+
+/// QR-S: sin notificación de energía, un salto de reloj entre pasadas del vigilante dispara la
+/// reconciliación (idempotente; la sesión viva se conserva).
+#[tokio::test(flavor = "multi_thread")]
+async fn clock_gap_triggers_reconciliation() {
+    let t = tempfile::tempdir().unwrap();
+    let e = engine(&t.path().join("data"));
+    let a = add_game(&e, t.path(), "alpha").await;
+    e.handle(Request::GameLaunch { id: a.clone() }).await.unwrap();
+    let sa = wait_state(&e, &a, "RUNNING").await;
+    let pid_a = sa["processes"][0]["pid"].as_u64().unwrap();
+    e.handle(Request::SessionSuspend { id: sa["id"].as_str().unwrap().to_string() }).await.unwrap();
+
+    assert!(!e.power_watch(1_000));
+    assert!(!e.power_watch(1_002));
+    assert!(e.power_watch(1_002 + crate::recovery::CLOCK_GAP_SECS), "salto de reloj detectado");
+    for _ in 0..50 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        if e.handle(Request::PowerState).await.unwrap()["last_recovery"].is_object() {
+            break;
+        }
+    }
+    let ps = e.handle(Request::PowerState).await.unwrap();
+    assert_eq!(ps["last_recovery"]["scenario"], "CLOCK_GAP", "{ps}");
+    assert_eq!(session_of(&e, &a).await["state"], "SUSPENDED");
+    assert_eq!(proc_state(pid_a), 'T');
+    kill(pid_a);
+}
+
+/// La identidad verificada manda sobre el instante de arranque: un proceso suspendido que sigue
+/// vivo con la misma identidad no se marca como «perdido por reinicio» aunque el arranque
+/// registrado no coincida (reloj reajustado tras hibernar, Inicio rápido…).
+#[tokio::test(flavor = "multi_thread")]
+async fn reconcile_keeps_live_sessions_even_if_boot_time_differs() {
+    let t = tempfile::tempdir().unwrap();
+    let e = engine(&t.path().join("data"));
+    let a = add_game(&e, t.path(), "alpha").await;
+    e.handle(Request::GameLaunch { id: a.clone() }).await.unwrap();
+    let sa = wait_state(&e, &a, "RUNNING").await;
+    let pid_a = sa["processes"][0]["pid"].as_u64().unwrap();
+    let id = sa["id"].as_str().unwrap().to_string();
+    e.handle(Request::SessionSuspend { id: id.clone() }).await.unwrap();
+    let sid = nova_core::sessions::SessionId(id);
+    let mut s = e.with_db(|db| db.sessions().get(&sid)).unwrap();
+    s.boot_time = s.boot_time.map(|b| b - 100_000);
+    e.with_db(|db| db.sessions().save(&s, Some(s.state), None, now())).unwrap();
+
+    e.reconcile_sessions();
+    assert_eq!(session_of(&e, &a).await["state"], "SUSPENDED");
+    assert_eq!(proc_state(pid_a), 'T');
+    kill(pid_a);
+}
+
+#[tokio::test]
+async fn resource_profile_is_stored_and_reported() {
+    let t = tempfile::tempdir().unwrap();
+    let e = engine(&t.path().join("data"));
+    let st = e.handle(Request::QuickResumeState).await.unwrap();
+    assert_eq!(st["policy"]["profile"], "BALANCED");
+    let r = e.handle(Request::QrSetResourceProfile { profile: "PERFORMANCE".into() }).await.unwrap();
+    assert_eq!(r["safety_margin_bytes"], 3u64 * 1024 * 1024 * 1024);
+    let st = e.handle(Request::QuickResumeState).await.unwrap();
+    assert_eq!(st["policy"]["profile"], "PERFORMANCE");
+    assert_eq!(st["policy"]["safety_margin_bytes"], 3u64 * 1024 * 1024 * 1024);
+    let bad = e.handle(Request::QrSetResourceProfile { profile: "TURBO".into() }).await.unwrap_err();
+    assert_eq!(bad.code, "INVALID_INPUT");
 }

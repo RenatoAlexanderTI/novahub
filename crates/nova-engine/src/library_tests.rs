@@ -45,10 +45,18 @@ impl HttpClient for FakeHttp {
         self.urls.lock().unwrap().push(url);
         let r = if is_family {
             let mut q = self.family.lock().unwrap();
-            if q.is_empty() { Ok((403, Vec::new())) } else { q.remove(0) }
+            if q.is_empty() {
+                Ok((403, Vec::new()))
+            } else {
+                q.remove(0)
+            }
         } else if is_api {
             let mut q = self.replies.lock().unwrap();
-            if q.is_empty() { Err("sin respuesta".into()) } else { q.remove(0) }
+            if q.is_empty() {
+                Err("sin respuesta".into())
+            } else {
+                q.remove(0)
+            }
         } else {
             // Arte: una imagen JPEG mínima.
             Ok((200, vec![0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3]))
@@ -71,7 +79,10 @@ fn fx() -> Fx {
     let steam = t.path().join("Steam");
     write(&steam.join("steamapps/appmanifest_400.acf"), b"\"AppState\" { \"appid\" \"400\" \"name\" \"Portal\" \"StateFlags\" \"4\" \"installdir\" \"Portal\" \"LastPlayed\" \"1600000000\" }");
     fs::create_dir_all(steam.join("steamapps/common/Portal")).unwrap();
-    write(&steam.join("config/loginusers.vdf"), format!("\"users\" {{ \"{SID}\" {{ \"PersonaName\" \"Rena\" \"MostRecent\" \"1\" }} }}").as_bytes());
+    write(
+        &steam.join("config/loginusers.vdf"),
+        format!("\"users\" {{ \"{SID}\" {{ \"PersonaName\" \"Rena\" \"MostRecent\" \"1\" }} }}").as_bytes(),
+    );
     let epic = t.path().join("EpicData");
     fs::create_dir_all(epic.join("Manifests")).unwrap();
     let dirs = DataDirs::at(t.path().join("data")).unwrap();
@@ -300,10 +311,16 @@ async fn steam_install_progress_is_detected_by_the_watcher() {
     assert_eq!(g.iter().filter(|x| x["name"] == "Portal 2").count(), 1);
     // Termina.
     fs::create_dir_all(f.steam.join("steamapps/common/Portal 2")).unwrap();
-    write(&f.steam.join("steamapps/appmanifest_620.acf"), b"\"AppState\" { \"appid\" \"620\" \"name\" \"Portal 2\" \"StateFlags\" \"4\" \"installdir\" \"Portal 2\" \"SizeOnDisk\" \"999\" }");
+    write(
+        &f.steam.join("steamapps/appmanifest_620.acf"),
+        b"\"AppState\" { \"appid\" \"620\" \"name\" \"Portal 2\" \"StateFlags\" \"4\" \"installdir\" \"Portal 2\" \"SizeOnDisk\" \"999\" }",
+    );
     assert!(f.e.library_watch_tick().await);
     let p2 = by(&games(&f.e).await, "Portal 2").clone();
-    assert_eq!((p2["install_state"].as_str(), p2["progress"].as_u64(), p2["owned_via"].as_str()), (Some("INSTALLED"), None, Some("ACCOUNT_API")));
+    assert_eq!(
+        (p2["install_state"].as_str(), p2["progress"].as_u64(), p2["owned_via"].as_str()),
+        (Some("INSTALLED"), None, Some("ACCOUNT_API"))
+    );
     // Desinstalado en Steam: vuelve a «no instalado», sigue siendo de la cuenta.
     fs::remove_file(f.steam.join("steamapps/appmanifest_620.acf")).unwrap();
     assert!(f.e.library_watch_tick().await);
@@ -365,7 +382,10 @@ async fn steam_families_installed_and_not_installed_loans() {
     // distinguir lo tuyo de lo prestado.
     f.e.scan().await;
     let g = games(&f.e).await;
-    assert_eq!((by(&g, "ELDEN RING")["origin"].as_str(), by(&g, "ELDEN RING")["origin_owner"].as_str()), (Some("FAMILY_SHARED"), Some(SIS)));
+    assert_eq!(
+        (by(&g, "ELDEN RING")["origin"].as_str(), by(&g, "ELDEN RING")["origin_owner"].as_str()),
+        (Some("FAMILY_SHARED"), Some(SIS))
+    );
     assert_eq!(by(&g, "Portal")["origin"], "OWNED");
 
     // Con la cuenta conectada: Steam no facilita la familia con la clave → se informa, nada se pierde.
@@ -377,7 +397,14 @@ async fn steam_families_installed_and_not_installed_loans() {
     assert_eq!(by(&g, "ELDEN RING")["origin"], "FAMILY_SHARED");
     assert_eq!(by(&g, "Portal 2")["origin"], "OWNED");
     // Nunca se pidió nada con cookies ni tokens: solo la clave Web API del usuario.
-    assert!(f.http.urls.lock().unwrap().iter().filter(|u| u.contains("IFamilyGroupsService")).all(|u| u.contains("key=") && !u.contains("access_token")));
+    assert!(f
+        .http
+        .urls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|u| u.contains("IFamilyGroupsService"))
+        .all(|u| u.contains("key=") && !u.contains("access_token")));
 
     // Steam sí la facilita: préstamos no instalados, sin duplicar el instalado ni los tuyos.
     f.http.push(Ok((200, OWNED)));
@@ -394,7 +421,10 @@ async fn steam_families_installed_and_not_installed_loans() {
     let g = games(&f.e).await;
     assert_eq!(g.len(), 5, "un AppID, una sola entrada: {g:?}");
     let bg3 = by(&g, "Baldur's Gate 3");
-    assert_eq!((bg3["origin"].as_str(), bg3["install_state"].as_str(), bg3["owned_via"].as_str()), (Some("FAMILY_SHARED"), Some("NOT_INSTALLED"), Some("FAMILY_API")));
+    assert_eq!(
+        (bg3["origin"].as_str(), bg3["install_state"].as_str(), bg3["owned_via"].as_str()),
+        (Some("FAMILY_SHARED"), Some("NOT_INSTALLED"), Some("FAMILY_API"))
+    );
     assert_eq!(by(&g, "ELDEN RING")["install_state"], "INSTALLED", "el préstamo instalado sigue en Instalados");
     assert_eq!(by(&g, "Portal 2")["origin"], "OWNED", "lo tuyo nunca pasa a préstamo");
     // Se puede pedir su instalación (Steam decide si el préstamo está disponible).

@@ -33,10 +33,7 @@ fn main() {
         if window_child {
             cmd.arg("--window-child");
         }
-        cmd
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
+        cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -111,7 +108,20 @@ mod window {
     #[link(name = "user32")]
     extern "system" {
         fn RegisterClassExW(c: *const WndClassExW) -> u16;
-        fn CreateWindowExW(ex: u32, class: *const u16, title: *const u16, style: u32, x: i32, y: i32, w: i32, h: i32, parent: Hwnd, menu: isize, inst: isize, param: isize) -> Hwnd;
+        fn CreateWindowExW(
+            ex: u32,
+            class: *const u16,
+            title: *const u16,
+            style: u32,
+            x: i32,
+            y: i32,
+            w: i32,
+            h: i32,
+            parent: Hwnd,
+            menu: isize,
+            inst: isize,
+            param: isize,
+        ) -> Hwnd;
         fn DefWindowProcW(h: Hwnd, m: u32, w: usize, l: isize) -> isize;
         fn GetMessageW(m: *mut Msg, h: Hwnd, min: u32, max: u32) -> i32;
         fn TranslateMessage(m: *const Msg) -> i32;
@@ -166,7 +176,20 @@ mod window {
                 icon_sm: 0,
             };
             RegisterClassExW(&wc);
-            let h = CreateWindowExW(0, class.as_ptr(), title.as_ptr(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 960, 540, 0, 0, inst, 0);
+            let h = CreateWindowExW(
+                0,
+                class.as_ptr(),
+                title.as_ptr(),
+                WS_OVERLAPPEDWINDOW,
+                CW_USEDEFAULT,
+                CW_USEDEFAULT,
+                960,
+                540,
+                0,
+                0,
+                inst,
+                0,
+            );
             // SW_SHOWNOACTIVATE: no le quita el foco a quien lanza la prueba.
             ShowWindow(h, 4);
             if multi {
@@ -174,7 +197,20 @@ mod window {
                 let tool = wide("NOVA TestGame · herramienta");
                 let dialog = wide("NOVA TestGame · diálogo");
                 let p = CreateWindowExW(0, class.as_ptr(), panel.as_ptr(), WS_OVERLAPPEDWINDOW, 80, 80, 480, 320, 0, 0, inst, 0);
-                let t = CreateWindowExW(WS_EX_TOOLWINDOW, class.as_ptr(), tool.as_ptr(), WS_OVERLAPPEDWINDOW, 120, 120, 300, 120, 0, 0, inst, 0);
+                let t = CreateWindowExW(
+                    WS_EX_TOOLWINDOW,
+                    class.as_ptr(),
+                    tool.as_ptr(),
+                    WS_OVERLAPPEDWINDOW,
+                    120,
+                    120,
+                    300,
+                    120,
+                    0,
+                    0,
+                    inst,
+                    0,
+                );
                 // Con dueño (la principal): Windows lo oculta y lo muestra con su dueño.
                 let d = CreateWindowExW(0, class.as_ptr(), dialog.as_ptr(), WS_POPUP_CAPTION, 160, 160, 320, 160, h, 0, inst, 0);
                 for w in [p, t, d] {

@@ -14,6 +14,7 @@
 //! - [`kernel_wait`]: excepción controlada para hilos con la suspensión pendiente en el núcleo.
 
 pub mod admission;
+pub mod checkpoint;
 pub mod compat;
 pub mod diag;
 pub mod emulators;

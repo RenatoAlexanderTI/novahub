@@ -44,13 +44,9 @@ pub fn launch(spec: &LaunchSpec) -> Result<LaunchOutcome, LaunchError> {
             opener::open(path).map_err(|e| LaunchError::Shell(e.to_string()))?;
             Ok(LaunchOutcome::Delegated)
         }
-        LaunchSpec::Executable { path, args, working_dir }
-        | LaunchSpec::Script { path, args, working_dir } => {
+        LaunchSpec::Executable { path, args, working_dir } | LaunchSpec::Script { path, args, working_dir } => {
             require_file(path)?;
-            let cwd = working_dir
-                .as_deref()
-                .map(PathBuf::from)
-                .or_else(|| Path::new(path).parent().map(Path::to_path_buf));
+            let cwd = working_dir.as_deref().map(PathBuf::from).or_else(|| Path::new(path).parent().map(Path::to_path_buf));
             let mut cmd = Command::new(path);
             cmd.args(args);
             if let Some(cwd) = cwd {
@@ -92,11 +88,7 @@ mod tests {
 
     #[test]
     fn missing_executable_is_reported_not_spawned() {
-        let spec = LaunchSpec::Executable {
-            path: "/definitely/not/here.exe".into(),
-            args: vec![],
-            working_dir: None,
-        };
+        let spec = LaunchSpec::Executable { path: "/definitely/not/here.exe".into(), args: vec![], working_dir: None };
         assert!(matches!(launch(&spec), Err(LaunchError::NotFound(_))));
     }
 
@@ -105,11 +97,7 @@ mod tests {
     fn spawns_with_argument_list() {
         let dir = std::env::temp_dir();
         let marker = dir.join(format!("nova-launch-{}", std::process::id()));
-        let spec = LaunchSpec::Executable {
-            path: "/usr/bin/touch".into(),
-            args: vec![marker.display().to_string()],
-            working_dir: None,
-        };
+        let spec = LaunchSpec::Executable { path: "/usr/bin/touch".into(), args: vec![marker.display().to_string()], working_dir: None };
         let out = launch(&spec).unwrap();
         assert!(matches!(out, LaunchOutcome::Spawned { .. }));
         for _ in 0..50 {

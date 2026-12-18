@@ -218,11 +218,7 @@ pub fn process_signals(snapshot: &[crate::platform::ProcInfo], tree: &[crate::pl
 /// Anticheat de núcleo deducido de la ruta de instalación (p. ej. `…\Riot Games\…`).
 pub fn anticheat_by_vendor_path(install_dir: &Path) -> Vec<String> {
     let p = install_dir.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
-    VENDOR_PATHS
-        .iter()
-        .filter(|(seg, _)| p.split('/').any(|c| c == *seg))
-        .map(|(_, ac)| (*ac).to_string())
-        .collect()
+    VENDOR_PATHS.iter().filter(|(seg, _)| p.split('/').any(|c| c == *seg)).map(|(_, ac)| (*ac).to_string()).collect()
 }
 
 /// Anticheat entre los nombres de proceso dados.
@@ -255,7 +251,9 @@ pub fn detect_anticheat(install_dir: &Path) -> Vec<String> {
 pub fn folder_signals(install_dir: &Path) -> Vec<AcSignal> {
     let mut out: Vec<AcSignal> = anticheat_by_vendor_path(install_dir)
         .into_iter()
-        .map(|v| AcSignal::new(&v, Certainty::High, "VENDOR_PATH", format!("instalado bajo la carpeta del editor ({})", install_dir.display())))
+        .map(|v| {
+            AcSignal::new(&v, Certainty::High, "VENDOR_PATH", format!("instalado bajo la carpeta del editor ({})", install_dir.display()))
+        })
         .collect();
     let mut found = Vec::new();
     scan(install_dir, 0, &mut found);
@@ -392,10 +390,7 @@ mod tests {
         let mut snap2 = snap.clone();
         snap2.push(p(120, 4, "EasyAntiCheat_EOS.exe", 510));
         assert_eq!(anticheat_for_game(&snap2, &tree), vec!["EasyAntiCheat".to_string()]);
-        assert_eq!(
-            anticheat_by_vendor_path(Path::new(r"C:\Riot Games\VALORANT\live")),
-            vec!["Riot Vanguard".to_string()]
-        );
+        assert_eq!(anticheat_by_vendor_path(Path::new(r"C:\Riot Games\VALORANT\live")), vec!["Riot Vanguard".to_string()]);
         assert!(anticheat_by_vendor_path(Path::new(r"D:\Games\Hades")).is_empty());
         // Arranque protegido dentro del árbol del juego.
         let t2 = vec![p(200, 1, "FortniteClient-Win64-Shipping_EAC_EOS.exe", 400), p(201, 200, "FortniteClient-Win64-Shipping.exe", 401)];

@@ -21,12 +21,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use nova_core::library::{
-    Artwork, ArtworkKind, ArtworkOrigin, DetectedGame, InstallState, LaunchSpec,
-    LauncherRequirement, OwnershipSource, SourceKind,
+    Artwork, ArtworkKind, ArtworkOrigin, DetectedGame, InstallState, LaunchSpec, LauncherRequirement, OwnershipSource, SourceKind,
 };
-use serde::Serialize;
 use nova_detection::registry::{self, Hive};
 use nova_detection::vdf;
+use serde::Serialize;
 
 use crate::{GameProvider, ProviderError, ProviderPresence, ScanOutput};
 
@@ -73,18 +72,9 @@ impl SteamProvider {
         }
         let candidates = [
             registry::read_string(Hive::CurrentUser, r"Software\Valve\Steam", "SteamPath"),
-            registry::read_string(
-                Hive::LocalMachine,
-                r"SOFTWARE\WOW6432Node\Valve\Steam",
-                "InstallPath",
-            ),
+            registry::read_string(Hive::LocalMachine, r"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"),
         ];
-        candidates
-            .into_iter()
-            .flatten()
-            .map(PathBuf::from)
-            .chain(default_roots())
-            .find(|p| p.join("steamapps").is_dir())
+        candidates.into_iter().flatten().map(PathBuf::from).chain(default_roots()).find(|p| p.join("steamapps").is_dir())
     }
 }
 
@@ -129,10 +119,7 @@ pub fn library_folders(root: &Path) -> Result<Vec<PathBuf>, ProviderError> {
     let mut libs = vec![root.to_path_buf()];
     let file = root.join("steamapps").join("libraryfolders.vdf");
     let Ok(src) = fs::read_to_string(&file) else { return Ok(libs) };
-    let doc = vdf::parse(&src).map_err(|e| ProviderError::Format {
-        file: file.display().to_string(),
-        detail: e.to_string(),
-    })?;
+    let doc = vdf::parse(&src).map_err(|e| ProviderError::Format { file: file.display().to_string(), detail: e.to_string() })?;
     if let Some(lf) = doc.get("libraryfolders") {
         for (key, val) in lf.entries() {
             if !key.chars().all(|c| c.is_ascii_digit()) {
@@ -184,11 +171,7 @@ pub fn scan_root(root: &Path) -> Result<ScanOutput, ProviderError> {
         let mut manifests: Vec<PathBuf> = entries
             .flatten()
             .map(|e| e.path())
-            .filter(|p| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with("appmanifest_") && n.ends_with(".acf"))
-            })
+            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("appmanifest_") && n.ends_with(".acf")))
             .collect();
         manifests.sort();
         for m in manifests {
@@ -239,24 +222,13 @@ pub fn scan_root(root: &Path) -> Result<ScanOutput, ProviderError> {
 
 fn parse_manifest(file: &Path, steamapps: &Path, cache: &Path) -> Result<Option<DetectedGame>, ProviderError> {
     let src = fs::read_to_string(file).map_err(|e| ProviderError::Io(format!("{}: {e}", file.display())))?;
-    let doc = vdf::parse(&src).map_err(|e| ProviderError::Format {
-        file: file.display().to_string(),
-        detail: e.to_string(),
-    })?;
-    let st = doc.get("AppState").ok_or_else(|| ProviderError::Format {
-        file: file.display().to_string(),
-        detail: "falta AppState".into(),
-    })?;
+    let doc = vdf::parse(&src).map_err(|e| ProviderError::Format { file: file.display().to_string(), detail: e.to_string() })?;
+    let st =
+        doc.get("AppState").ok_or_else(|| ProviderError::Format { file: file.display().to_string(), detail: "falta AppState".into() })?;
     let (Some(appid), Some(name)) = (st.str_at(&["appid"]), st.str_at(&["name"])) else {
-        return Err(ProviderError::Format {
-            file: file.display().to_string(),
-            detail: "faltan appid o name".into(),
-        });
+        return Err(ProviderError::Format { file: file.display().to_string(), detail: "faltan appid o name".into() });
     };
-    if TOOL_APP_IDS.contains(&appid)
-        || name.starts_with("Proton ")
-        || name.starts_with("Steam Linux Runtime")
-    {
+    if TOOL_APP_IDS.contains(&appid) || name.starts_with("Proton ") || name.starts_with("Steam Linux Runtime") {
         return Ok(None);
     }
     let flags: u64 = st.str_at(&["StateFlags"]).and_then(|v| v.parse().ok()).unwrap_or(0);
@@ -293,10 +265,7 @@ fn parse_manifest(file: &Path, steamapps: &Path, cache: &Path) -> Result<Option<
     };
     let progress = (matches!(install_state, InstallState::Installing | InstallState::Updating) && to_dl > 0)
         .then(|| ((done_dl.min(to_dl) * 100) / to_dl) as u8);
-    let last_played = st
-        .str_at(&["LastPlayed"])
-        .and_then(|v| v.parse::<i64>().ok())
-        .filter(|v| *v > 0);
+    let last_played = st.str_at(&["LastPlayed"]).and_then(|v| v.parse::<i64>().ok()).filter(|v| *v > 0);
     let size = st.str_at(&["SizeOnDisk"]).and_then(|v| v.parse::<u64>().ok()).filter(|v| *v > 0);
 
     Ok(Some(DetectedGame {
@@ -581,10 +550,7 @@ fn collect_images(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
             if depth < 2 {
                 collect_images(&p, depth + 1, out);
             }
-        } else if matches!(
-            p.extension().and_then(|x| x.to_str()).map(str::to_lowercase).as_deref(),
-            Some("jpg" | "png")
-        ) {
+        } else if matches!(p.extension().and_then(|x| x.to_str()).map(str::to_lowercase).as_deref(), Some("jpg" | "png")) {
             out.push(p);
         }
     }
@@ -620,7 +586,10 @@ mod tests {
         );
         write(&root.join("steamapps/appmanifest_1091500.acf"), &manifest("1091500", "Cyberpunk 2077", 4, "Cyberpunk 2077", 1_700_000_000));
         fs::create_dir_all(root.join("steamapps/common/Cyberpunk 2077")).unwrap();
-        write(&root.join("steamapps/appmanifest_228980.acf"), &manifest("228980", "Steamworks Common Redistributables", 4, "Steamworks Shared", 0));
+        write(
+            &root.join("steamapps/appmanifest_228980.acf"),
+            &manifest("228980", "Steamworks Common Redistributables", 4, "Steamworks Shared", 0),
+        );
         // Instalado según Steam, pero la carpeta no existe.
         write(&lib2.join("steamapps/appmanifest_620.acf"), &manifest("620", "Portal 2", 4, "Portal 2", 0));
         // Descarga incompleta.
@@ -661,7 +630,10 @@ mod tests {
         assert_eq!(kinds, [ArtworkKind::Cover, ArtworkKind::Hero]);
         let d4 = find_artwork(&t.path().join("Steam/appcache/librarycache"), "2344520");
         let kind_file = |k: ArtworkKind| d4.iter().find(|a| a.kind == k).map(|a| a.path.replace('\\', "/"));
-        assert!(kind_file(ArtworkKind::Cover).is_some_and(|p| p.ends_with("library_capsule.jpg")), "portada vertical «library_capsule»: {d4:?}");
+        assert!(
+            kind_file(ArtworkKind::Cover).is_some_and(|p| p.ends_with("library_capsule.jpg")),
+            "portada vertical «library_capsule»: {d4:?}"
+        );
         assert!(kind_file(ArtworkKind::Header).is_some_and(|p| p.ends_with("library_header.jpg")));
         assert!(kind_file(ArtworkKind::Hero).is_none(), "el hero difuminado no es el arte: {d4:?}");
 
@@ -673,10 +645,18 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let root = t.path().to_path_buf();
         let m = |appid: &str, name: &str, flags: u64, extra: &str| {
-            format!("\"AppState\" {{ \"appid\" \"{appid}\" \"name\" \"{name}\" \"StateFlags\" \"{flags}\" \"installdir\" \"{name}\" {extra} }}")
+            format!(
+                "\"AppState\" {{ \"appid\" \"{appid}\" \"name\" \"{name}\" \"StateFlags\" \"{flags}\" \"installdir\" \"{name}\" {extra} }}"
+            )
         };
-        write(&root.join("steamapps/appmanifest_1.acf"), &m("1", "Bajando", 1_048_578, "\"BytesToDownload\" \"200\" \"BytesDownloaded\" \"50\""));
-        write(&root.join("steamapps/appmanifest_2.acf"), &m("2", "Actualizando", 4 | 1024 | 1_048_576, "\"BytesToDownload\" \"100\" \"BytesDownloaded\" \"100\""));
+        write(
+            &root.join("steamapps/appmanifest_1.acf"),
+            &m("1", "Bajando", 1_048_578, "\"BytesToDownload\" \"200\" \"BytesDownloaded\" \"50\""),
+        );
+        write(
+            &root.join("steamapps/appmanifest_2.acf"),
+            &m("2", "Actualizando", 4 | 1024 | 1_048_576, "\"BytesToDownload\" \"100\" \"BytesDownloaded\" \"100\""),
+        );
         write(&root.join("steamapps/appmanifest_3.acf"), &m("3", "Pendiente", 4 | 2, "\"LastOwner\" \"76561198000000042\""));
         write(&root.join("steamapps/appmanifest_4.acf"), &m("4", "Pausado", 2 | 512, ""));
         for d in ["Actualizando", "Pendiente"] {
@@ -762,7 +742,10 @@ mod tests {
     fn old_libraryfolders_format() {
         let t = tempfile::tempdir().unwrap();
         let root = t.path().to_path_buf();
-        write(&root.join("steamapps/libraryfolders.vdf"), "\"LibraryFolders\" { \"TimeNextStatsReport\" \"1\" \"1\" \"E:\\\\Games\\\\Steam\" }");
+        write(
+            &root.join("steamapps/libraryfolders.vdf"),
+            "\"LibraryFolders\" { \"TimeNextStatsReport\" \"1\" \"1\" \"E:\\\\Games\\\\Steam\" }",
+        );
         let libs = library_folders(&root).unwrap();
         assert_eq!(libs.len(), 2);
         assert_eq!(libs[1], PathBuf::from(r"E:\Games\Steam"));
@@ -770,7 +753,10 @@ mod tests {
 
     #[test]
     fn family_group_and_shared_library() {
-        assert_eq!(parse_family_group(r#"{"response":{"family_groupid":"123456","is_not_member_of_any_group":false}}"#).unwrap(), FamilyGroup::Member { group_id: "123456".into() });
+        assert_eq!(
+            parse_family_group(r#"{"response":{"family_groupid":"123456","is_not_member_of_any_group":false}}"#).unwrap(),
+            FamilyGroup::Member { group_id: "123456".into() }
+        );
         assert_eq!(parse_family_group(r#"{"response":{"is_not_member_of_any_group":true}}"#).unwrap(), FamilyGroup::NotMember);
         assert_eq!(parse_family_group(r#"{"response":{}}"#).unwrap(), FamilyGroup::NoData);
         assert!(parse_family_group("<html>").is_err());

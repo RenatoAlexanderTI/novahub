@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use nova_core::library::{
-    Artwork, ArtworkKind, ArtworkOrigin, CompatLevel, CompatReport, DetectedGame, Game, GameId,
-    InstallState, LaunchSpec, LauncherRequirement, Origin, OwnershipSource, SourceKind,
+    Artwork, ArtworkKind, ArtworkOrigin, CompatLevel, CompatReport, DetectedGame, Game, GameId, InstallState, LaunchSpec,
+    LauncherRequirement, Origin, OwnershipSource, SourceKind,
 };
 use nova_core::sessions::{SessionBadge, SessionId, SessionState, SessionTier};
 use nova_core::Timestamp;
@@ -70,11 +70,7 @@ impl<'c> LibraryRepo<'c> {
     pub fn upsert_detected(&self, d: &DetectedGame, now: Timestamp) -> DbResult<(GameId, bool)> {
         let existing: Option<String> = self
             .conn
-            .query_row(
-                "SELECT id FROM games WHERE source = ?1 AND source_id = ?2",
-                params![d.source.key(), d.source_id],
-                |r| r.get(0),
-            )
+            .query_row("SELECT id FROM games WHERE source = ?1 AND source_id = ?2", params![d.source.key(), d.source_id], |r| r.get(0))
             .optional()?;
         let (id, inserted) = match existing {
             Some(id) => {
@@ -103,10 +99,7 @@ impl<'c> LibraryRepo<'c> {
                     ],
                 )?;
                 // Normaliza 0 → NULL (nunca jugado).
-                self.conn.execute(
-                    "UPDATE games SET last_played_at = NULL WHERE id = ?1 AND last_played_at = 0",
-                    [&id],
-                )?;
+                self.conn.execute("UPDATE games SET last_played_at = NULL WHERE id = ?1 AND last_played_at = 0", [&id])?;
                 (GameId(id), false)
             }
             None => {
@@ -136,10 +129,7 @@ impl<'c> LibraryRepo<'c> {
         };
         self.write_launch(&id, &d.launch, d.needs_launcher)?;
         // El arte de la caché se reemplaza; el elegido por el usuario se conserva.
-        self.conn.execute(
-            "DELETE FROM game_artwork WHERE game_id = ?1 AND origin = 'LOCAL_CACHE'",
-            [id.as_str()],
-        )?;
+        self.conn.execute("DELETE FROM game_artwork WHERE game_id = ?1 AND origin = 'LOCAL_CACHE'", [id.as_str()])?;
         for a in &d.artwork {
             self.conn.execute(
                 "INSERT OR IGNORE INTO game_artwork (game_id, kind, path, origin) VALUES (?1, ?2, ?3, ?4)",
@@ -151,12 +141,10 @@ impl<'c> LibraryRepo<'c> {
 
     /// Marca como no instalados los juegos de `source` que el escaneo ya no encontró.
     pub fn mark_absent(&self, source: SourceKind, present_ids: &[String], now: Timestamp) -> DbResult<usize> {
-        let mut st = self.conn.prepare(
-            &format!("SELECT id, source_id FROM games WHERE source = ?1 AND install_state IN {ON_PC_STATES}"),
-        )?;
-        let rows: Vec<(String, Option<String>)> = st
-            .query_map([source.key()], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<Result<_, _>>()?;
+        let mut st =
+            self.conn.prepare(&format!("SELECT id, source_id FROM games WHERE source = ?1 AND install_state IN {ON_PC_STATES}"))?;
+        let rows: Vec<(String, Option<String>)> =
+            st.query_map([source.key()], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
         let mut n = 0;
         for (id, sid) in rows {
             if sid.is_some_and(|s| !present_ids.contains(&s)) {
@@ -239,10 +227,8 @@ impl<'c> LibraryRepo<'c> {
         let mut n = 0;
         for (id, sid) in rows {
             if sid.is_some_and(|s| !present_ids.contains(&s)) {
-                n += self.conn.execute(
-                    "UPDATE games SET install_state = 'UNAVAILABLE', updated_at = ?2 WHERE id = ?1",
-                    params![id, now],
-                )?;
+                n +=
+                    self.conn.execute("UPDATE games SET install_state = 'UNAVAILABLE', updated_at = ?2 WHERE id = ?1", params![id, now])?;
             }
         }
         Ok(n)
@@ -283,19 +269,16 @@ impl<'c> LibraryRepo<'c> {
     pub fn classify_origins(&self, source: SourceKind, user_steam_id: Option<&str>) -> DbResult<usize> {
         let mut st = self.conn.prepare("SELECT id, owned_via, meta_json, origin, origin_owner FROM games WHERE source = ?1")?;
         type Row5 = (String, Option<String>, Option<String>, Option<String>, Option<String>);
-        let rows: Vec<Row5> = st
-            .query_map([source.key()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
-            .collect::<Result<_, _>>()?;
+        let rows: Vec<Row5> =
+            st.query_map([source.key()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?.collect::<Result<_, _>>()?;
         let mut n = 0;
         for (id, via, meta, old, old_owner) in rows {
             let meta: BTreeMap<String, String> = meta.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
             let last_owner = meta.get("last_owner").filter(|v| is_steam_id64(v)).cloned();
             let (origin, owner) = classify(source, via.as_deref(), last_owner.as_deref(), user_steam_id, old_owner.as_deref());
             if old.as_deref() != Some(origin.key()) || old_owner != owner {
-                n += self.conn.execute(
-                    "UPDATE games SET origin = ?2, origin_owner = ?3 WHERE id = ?1",
-                    params![id, origin.key(), owner],
-                )?;
+                n +=
+                    self.conn.execute("UPDATE games SET origin = ?2, origin_owner = ?3 WHERE id = ?1", params![id, origin.key(), owner])?;
             }
         }
         Ok(n)
@@ -398,8 +381,9 @@ impl<'c> LibraryRepo<'c> {
         let (target, args, wd): (&str, &[String], Option<&str>) = match launch {
             LaunchSpec::Uri { uri } => (uri, &[], None),
             LaunchSpec::Shortcut { path } => (path, &[], None),
-            LaunchSpec::Executable { path, args, working_dir }
-            | LaunchSpec::Script { path, args, working_dir } => (path, args, working_dir.as_deref()),
+            LaunchSpec::Executable { path, args, working_dir } | LaunchSpec::Script { path, args, working_dir } => {
+                (path, args, working_dir.as_deref())
+            }
         };
         self.conn.execute(
             "INSERT INTO game_launch (game_id, kind, target, args_json, working_dir, needs_launcher)
@@ -418,10 +402,7 @@ impl<'c> LibraryRepo<'c> {
         self.require(id)?;
         if let Some(name) = &p.custom_name {
             let name = name.as_deref().map(str::trim).filter(|s| !s.is_empty());
-            self.conn.execute(
-                "UPDATE games SET custom_name = ?2, updated_at = ?3 WHERE id = ?1",
-                params![id.as_str(), name, now],
-            )?;
+            self.conn.execute("UPDATE games SET custom_name = ?2, updated_at = ?3 WHERE id = ?1", params![id.as_str(), name, now])?;
         }
         if let Some(src) = &p.source_override {
             self.conn.execute(
@@ -480,11 +461,8 @@ impl<'c> LibraryRepo<'c> {
 
     pub fn get(&self, id: &GameId) -> DbResult<Game> {
         let sql = format!("SELECT {GAME_COLUMNS} {GAME_FROM} WHERE g.id = ?1");
-        let game = self
-            .conn
-            .query_row(&sql, [id.as_str()], row_to_game)
-            .optional()?
-            .ok_or_else(|| DbError::GameNotFound(id.to_string()))??;
+        let game =
+            self.conn.query_row(&sql, [id.as_str()], row_to_game).optional()?.ok_or_else(|| DbError::GameNotFound(id.to_string()))??;
         let mut art = self.artwork_map(Some(id))?;
         Ok(Game { artwork: art.remove(id.as_str()).unwrap_or_default(), ..game })
     }
@@ -495,10 +473,7 @@ impl<'c> LibraryRepo<'c> {
             if include_hidden { "" } else { "WHERE g.hidden = 0" }
         );
         let mut st = self.conn.prepare(&sql)?;
-        let games: Vec<Game> = st
-            .query_map([], row_to_game)?
-            .map(|r| r.map_err(DbError::from).and_then(|r| r))
-            .collect::<DbResult<_>>()?;
+        let games: Vec<Game> = st.query_map([], row_to_game)?.map(|r| r.map_err(DbError::from).and_then(|r| r)).collect::<DbResult<_>>()?;
         let mut art = self.artwork_map(None)?;
         Ok(games
             .into_iter()
@@ -519,9 +494,9 @@ impl<'c> LibraryRepo<'c> {
         );
         let mut st = self.conn.prepare(&sql)?;
         let mut badges: HashMap<String, SessionBadge> = HashMap::new();
-        for row in st.query_map([], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?))
-        })? {
+        for row in
+            st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))?
+        {
             let (gid, sid, tier, state) = row?;
             let tier = SessionTier::from_key(&tier).unwrap_or(SessionTier::Qr0);
             if let Some(state) = SessionState::from_key(&state) {
@@ -540,20 +515,12 @@ impl<'c> LibraryRepo<'c> {
     pub fn artwork_path(&self, id: &GameId, kind: ArtworkKind) -> DbResult<Option<String>> {
         Ok(self
             .conn
-            .query_row(
-                "SELECT path FROM game_artwork WHERE game_id = ?1 AND kind = ?2",
-                params![id.as_str(), kind.key()],
-                |r| r.get(0),
-            )
+            .query_row("SELECT path FROM game_artwork WHERE game_id = ?1 AND kind = ?2", params![id.as_str(), kind.key()], |r| r.get(0))
             .optional()?)
     }
 
     fn require(&self, id: &GameId) -> DbResult<()> {
-        let exists: bool = self.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM games WHERE id = ?1)",
-            [id.as_str()],
-            |r| r.get(0),
-        )?;
+        let exists: bool = self.conn.query_row("SELECT EXISTS(SELECT 1 FROM games WHERE id = ?1)", [id.as_str()], |r| r.get(0))?;
         if exists {
             Ok(())
         } else {
@@ -562,20 +529,14 @@ impl<'c> LibraryRepo<'c> {
     }
 
     fn artwork_map(&self, only: Option<&GameId>) -> DbResult<HashMap<String, Vec<Artwork>>> {
-        let mut st = self.conn.prepare(
-            "SELECT game_id, kind, path, origin FROM game_artwork WHERE ?1 IS NULL OR game_id = ?1",
-        )?;
+        let mut st = self.conn.prepare("SELECT game_id, kind, path, origin FROM game_artwork WHERE ?1 IS NULL OR game_id = ?1")?;
         let mut map: HashMap<String, Vec<Artwork>> = HashMap::new();
         for row in st.query_map([only.map(GameId::as_str)], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?))
         })? {
             let (gid, kind, path, origin) = row?;
             if let Some(kind) = ArtworkKind::from_key(&kind) {
-                map.entry(gid).or_default().push(Artwork {
-                    kind,
-                    path,
-                    origin: ArtworkOrigin::from_key(&origin),
-                });
+                map.entry(gid).or_default().push(Artwork { kind, path, origin: ArtworkOrigin::from_key(&origin) });
             }
         }
         Ok(map)
@@ -707,11 +668,7 @@ mod tests {
             needs_launcher: LauncherRequirement::Required,
             last_played_at: Some(100),
             size_on_disk: Some(10),
-            artwork: vec![Artwork {
-                kind: ArtworkKind::Cover,
-                path: format!("/cache/{appid}.jpg"),
-                origin: ArtworkOrigin::LocalCache,
-            }],
+            artwork: vec![Artwork { kind: ArtworkKind::Cover, path: format!("/cache/{appid}.jpg"), origin: ArtworkOrigin::LocalCache }],
             owned_via: OwnershipSource::LocalInstall,
             progress: None,
             meta: BTreeMap::new(),
@@ -737,12 +694,8 @@ mod tests {
         let lib = db.library();
         let (id, inserted) = lib.upsert_detected(&detected("10", "Counter-Strike"), 1).unwrap();
         assert!(inserted);
-        lib.apply_patch(
-            &id,
-            &GamePatch { favorite: Some(true), custom_name: Some(Some("CS 1.6".into())), ..Default::default() },
-            2,
-        )
-        .unwrap();
+        lib.apply_patch(&id, &GamePatch { favorite: Some(true), custom_name: Some(Some("CS 1.6".into())), ..Default::default() }, 2)
+            .unwrap();
         lib.set_user_artwork(&id, ArtworkKind::Hero, "/mine/hero.png").unwrap();
 
         let (id2, inserted2) = lib.upsert_detected(&detected("10", "Counter-Strike"), 3).unwrap();
@@ -796,7 +749,10 @@ mod tests {
         assert!(inserted);
         lib.classify_origins(SourceKind::Steam, Some(ME)).unwrap();
         let ga = lib.get(&a).unwrap();
-        assert_eq!((ga.origin, ga.install_state, ga.origin_owner.as_deref()), (Some(Origin::FamilyShared), InstallState::Installed, Some(SIS)));
+        assert_eq!(
+            (ga.origin, ga.install_state, ga.origin_owner.as_deref()),
+            (Some(Origin::FamilyShared), InstallState::Installed, Some(SIS))
+        );
         let gb = lib.get(&b).unwrap();
         assert_eq!((gb.origin, gb.install_state), (Some(Origin::FamilyShared), InstallState::NotInstalled));
         assert_eq!(lib.list(true).unwrap().len(), 2);
@@ -842,14 +798,9 @@ mod tests {
     fn custom_game_roundtrip_and_delete() {
         let db = Database::open_in_memory().unwrap();
         let lib = db.library();
-        let launch = LaunchSpec::Executable {
-            path: "C:/Games/x.exe".into(),
-            args: vec!["-w".into(), "a b".into()],
-            working_dir: None,
-        };
-        let id = lib
-            .insert_custom("Minecraft", &launch, Some("C:/Games"), LauncherRequirement::NotRequired, Some(SourceKind::Riot), 5)
-            .unwrap();
+        let launch = LaunchSpec::Executable { path: "C:/Games/x.exe".into(), args: vec!["-w".into(), "a b".into()], working_dir: None };
+        let id =
+            lib.insert_custom("Minecraft", &launch, Some("C:/Games"), LauncherRequirement::NotRequired, Some(SourceKind::Riot), 5).unwrap();
         let g = lib.get(&id).unwrap();
         assert_eq!(g.launch, launch);
         assert_eq!(g.source, SourceKind::Custom);

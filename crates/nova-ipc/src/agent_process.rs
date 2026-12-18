@@ -51,15 +51,36 @@ pub struct AgentSupervisor {
 
 impl AgentSupervisor {
     /// Conecta con el agente; si no responde, lo inicia y espera a que abra su canal.
+    ///
+    /// R4: toda conexión comprueba la versión del protocolo. Si el agente residente es de otra
+    /// versión y no tiene juegos activos, se le pide que se cierre y se inicia el de esta
+    /// instalación; si tiene juegos activos se informa (nunca se cierran juegos para actualizar).
     pub async fn connect_or_spawn(&self) -> Result<IpcClient, IpcError> {
         if let Ok(c) = IpcClient::connect().await {
-            return Ok(c);
+            match c.check_protocol().await {
+                Ok(_) => return Ok(c),
+                Err(IpcError::ProtocolMismatch { agent, client }) => {
+                    if c.call(crate::Request::AgentShutdown).await.is_err() {
+                        return Err(IpcError::ProtocolMismatch { agent, client });
+                    }
+                    drop(c);
+                    // Espera a que el agente antiguo libere el canal antes de iniciar el nuevo.
+                    for _ in 0..25 {
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                        if IpcClient::connect().await.is_err() {
+                            break;
+                        }
+                    }
+                }
+                Err(e) => return Err(e),
+            }
         }
         let pid = self.spawn_if_needed()?;
         let deadline = tokio::time::Instant::now() + CONNECT_TIMEOUT;
         while tokio::time::Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(200)).await;
             if let Ok(c) = IpcClient::connect().await {
+                c.check_protocol().await?;
                 return Ok(c);
             }
             if let Some(code) = self.exited() {
@@ -83,9 +104,7 @@ impl AgentSupervisor {
         }
         let path = locate()?;
         let mut cmd = Command::new(&path);
-        cmd.stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
+        cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -93,9 +112,7 @@ impl AgentSupervisor {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             cmd.creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW);
         }
-        let child = cmd
-            .spawn()
-            .map_err(|e| IpcError::Unavailable(format!("no se pudo iniciar {}: {e}", path.display())))?;
+        let child = cmd.spawn().map_err(|e| IpcError::Unavailable(format!("no se pudo iniciar {}: {e}", path.display())))?;
         let pid = child.id();
         *guard = Some(child);
         Ok(pid)

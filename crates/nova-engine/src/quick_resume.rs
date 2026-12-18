@@ -21,20 +21,19 @@ use std::time::{Duration, Instant};
 
 use nova_core::library::{CompatLevel, Game, GameId, InstallState};
 use nova_core::sessions::{
-    HiddenWindow,
-    Checkpoint, FailureKind, Lifecycle, Measurement, ResumeStage, Session, SessionId, SessionProc, SessionState, SessionTier,
+    Checkpoint, FailureKind, HiddenWindow, Lifecycle, Measurement, ResumeStage, Session, SessionId, SessionProc, SessionState, SessionTier,
 };
 use nova_database::sessions::SessionRepo;
 use nova_ipc::{ApiError, Event};
-use nova_restore::emulators::{self, EmuProfile, SavedState};
-use nova_restore::platform::{FocusAttempt, ProcInfo, ProcId, ProcessPlatform, ThreadCounts, WindowInfo, WindowRef};
-use nova_restore::window::{self, pick_main_window};
 use nova_restore::admission::{self, AdmissionInput, SuspendedLoad};
-use nova_restore::platform::OpError;
-use nova_restore::preflight::{self, PreflightInput};
+use nova_restore::emulators::{self, EmuProfile, SavedState};
 use nova_restore::kernel_wait::PendingThread;
+use nova_restore::platform::OpError;
+use nova_restore::platform::{FocusAttempt, ProcId, ProcInfo, ProcessPlatform, ThreadCounts, WindowInfo, WindowRef};
+use nova_restore::preflight::{self, PreflightInput};
 use nova_restore::process::{ResumeError, RollbackReport, SuspendError, SuspendFailureReport, SuspendReceipt, ThreadEvidence};
 use nova_restore::tree;
+use nova_restore::window::{self, pick_main_window};
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -87,6 +86,8 @@ const TREND_WINDOW: Duration = Duration::from_secs(180);
 pub const SETTING_MAX_NATIVE: &str = "qr.max_native_suspended";
 /// Suspensión profunda (recortar el working set tras congelar). Por defecto activada.
 pub const SETTING_DEEP: &str = "qr.deep";
+/// Perfil de recursos (`BALANCED`, `PERFORMANCE`, `CAPACITY`). Ver `admission::ResourceProfile`.
+pub const SETTING_PROFILE: &str = "qr.resource_profile";
 /// Tiempo máximo para comprobar que un juego reanudado vuelve a estar operativo.
 const OPERATIONAL_TIMEOUT: Duration = Duration::from_secs(6);
 fn setting_peak(game: &GameId) -> String {
@@ -94,6 +95,9 @@ fn setting_peak(game: &GameId) -> String {
 }
 fn setting_blocked(game: &GameId) -> String {
     format!("qr.blocked.{game}")
+}
+fn setting_never(game: &GameId) -> String {
+    format!("qr.never.{game}")
 }
 
 /// Lo que la UI recibe por cada sesión.
@@ -141,7 +145,7 @@ pub struct LiveMem {
     pub cpu_ms_while_suspended: Option<u64>,
 }
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, ApiError> {
+pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, ApiError> {
     tokio::task::spawn_blocking(f).await.map_err(|e| ApiError::new("INTERNAL", e.to_string()))
 }
 
@@ -173,12 +177,8 @@ fn failure_summary(rep: &SuspendFailureReport, tree: &[ProcInfo]) -> String {
             format!("{} #{} ({role}) {}/{} hilos{call}", name(p.pid), p.pid, p.suspended, p.total)
         })
         .collect();
-    let mut out = format!(
-        "Verificación de la suspensión ({} comprobación(es), {} ms): {}.",
-        rep.verify_attempts,
-        rep.elapsed_ms,
-        procs.join(" · ")
-    );
+    let mut out =
+        format!("Verificación de la suspensión ({} comprobación(es), {} ms): {}.", rep.verify_attempts, rep.elapsed_ms, procs.join(" · "));
     match &rep.threads {
         None => out.push_str(" Windows no entregó el detalle de los hilos."),
         Some(ts) => {
@@ -196,7 +196,12 @@ fn failure_summary(rep: &SuspendFailureReport, tree: &[ProcInfo]) -> String {
                             (None, Some(e)) => format!("contador no disponible ({e})"),
                             _ => "contador no disponible".into(),
                         };
-                        format!("TID {} ({}): {st}, {count}{}", t.tid, name(t.pid), if t.created_after_suspend { ", creado durante la suspensión" } else { "" })
+                        format!(
+                            "TID {} ({}): {st}, {count}{}",
+                            t.tid,
+                            name(t.pid),
+                            if t.created_after_suspend { ", creado durante la suspensión" } else { "" }
+                        )
                     })
                     .collect();
                 out.push_str(&format!(" Hilos sin verificar: {}", shown.join("; ")));
@@ -213,7 +218,11 @@ fn failure_summary(rep: &SuspendFailureReport, tree: &[ProcInfo]) -> String {
             _ => 0,
         };
         match &kw.result {
-            Ok(p) => out.push_str(&format!(" Excepción controlada: aceptada ({} hilo(s) pendiente(s), {} muestras en {span} ms).", p.len(), kw.samples.len())),
+            Ok(p) => out.push_str(&format!(
+                " Excepción controlada: aceptada ({} hilo(s) pendiente(s), {} muestras en {span} ms).",
+                p.len(),
+                kw.samples.len()
+            )),
             Err(r) => out.push_str(&format!(
                 " Excepción controlada: {} ({}: {}; {} muestras en {span} ms).",
                 if r.inconclusive { "inconclusa" } else { "rechazada" },
@@ -261,7 +270,13 @@ fn rollback_text(rb: &RollbackReport) -> String {
 }
 
 /// Intento del historial a partir del informe de un fallo de suspensión.
-fn attempt_from_failure(e: &SuspendError, rep: Option<&SuspendFailureReport>, tree: &[ProcInfo], session: &SessionId, diag: Option<String>) -> Attempt {
+fn attempt_from_failure(
+    e: &SuspendError,
+    rep: Option<&SuspendFailureReport>,
+    tree: &[ProcInfo],
+    session: &SessionId,
+    diag: Option<String>,
+) -> Attempt {
     let kw_rejection = rep.and_then(|r| r.kernel_wait.as_ref()).and_then(|k| k.result.as_ref().err());
     let outcome = match e {
         SuspendError::RollbackFailed { .. } => Outcome::RecoveryIncomplete,
@@ -301,7 +316,8 @@ fn attempt_from_failure(e: &SuspendError, rep: Option<&SuspendFailureReport>, tr
         a.process_role = Some(role.into());
         a.pid = Some(pid);
     }
-    a.threads = rep.and_then(|r| r.threads.as_ref()).map(|ts| ts.iter().filter(|t| !t.verified).map(|t| t.tid).collect()).unwrap_or_default();
+    a.threads =
+        rep.and_then(|r| r.threads.as_ref()).map(|ts| ts.iter().filter(|t| !t.verified).map(|t| t.tid).collect()).unwrap_or_default();
     if let Some(rb) = rep.and_then(|r| r.rollback.as_ref()) {
         a.rollback = Some(rollback_text(rb));
         a.recovery_ms = Some(rb.elapsed_ms);
@@ -354,7 +370,7 @@ fn kernel_pending_of(s: &Session) -> Vec<PendingThread> {
         .collect()
 }
 
-fn proc_ids(s: &Session) -> Vec<ProcId> {
+pub(crate) fn proc_ids(s: &Session) -> Vec<ProcId> {
     s.processes.iter().map(|p| ProcId { pid: p.pid, start: p.start }).collect()
 }
 
@@ -498,7 +514,7 @@ fn alive_pids(p: &dyn ProcessPlatform, s: &Session) -> Vec<u32> {
 
 /// ¿Sigue vivo el proceso principal? Si muere estando suspendido, la sesión está perdida aunque
 /// quede algún proceso auxiliar (reanudarlo solo dejaría restos del juego).
-fn main_alive(p: &dyn ProcessPlatform, s: &Session) -> bool {
+pub(crate) fn main_alive(p: &dyn ProcessPlatform, s: &Session) -> bool {
     main_proc(s).is_some_and(|id| p.alive(&id))
 }
 
@@ -521,6 +537,40 @@ fn saved_state_of(s: &Session) -> Option<SavedState> {
         sha256: c.sha256.clone(),
         saved_at: c.saved_at,
     })
+}
+
+/// Copia verificada del estado en el almacén de checkpoints (QR-P).
+fn commit_checkpoint(
+    store: &nova_restore::checkpoint::CheckpointStore,
+    saved: &SavedState,
+    session_id: String,
+    game_id: Option<String>,
+    game_name: String,
+    adapter: &str,
+) -> Result<(), String> {
+    use nova_restore::checkpoint::{has_room_for, CheckpointManifest, MANIFEST_VERSION};
+    let src = std::path::Path::new(&saved.path);
+    let file = src.file_name().map(|f| f.to_string_lossy().to_string()).ok_or("ruta de estado sin nombre de archivo")?;
+    let _ = std::fs::create_dir_all(store.dir());
+    if let Some(d) = nova_memory::sample(store.dir()).disk {
+        if !has_room_for(saved.size, d.free_bytes) {
+            return Err(format!("no hay espacio suficiente en disco ({} MB libres)", d.free_bytes / (1024 * 1024)));
+        }
+    }
+    let m = CheckpointManifest {
+        version: MANIFEST_VERSION,
+        session_id,
+        game_id,
+        game_name,
+        adapter: adapter.to_string(),
+        slot: saved.slot,
+        file,
+        bytes: saved.size,
+        sha256: saved.sha256.clone(),
+        saved_at: saved.saved_at,
+        nova_version: crate::VERSION.to_string(),
+    };
+    store.commit(src, &m).map(|_| ()).map_err(|e| e.to_string())
 }
 
 fn checkpoint_present(c: &Checkpoint) -> bool {
@@ -734,6 +784,11 @@ impl Engine {
         self.dirs.root.join("sessions").join(id.as_str())
     }
 
+    /// Almacén de checkpoints persistentes de la sesión (`<datos>/checkpoints/<sesión>`).
+    pub(crate) fn checkpoint_store(&self, id: &SessionId) -> nova_restore::checkpoint::CheckpointStore {
+        nova_restore::checkpoint::CheckpointStore::at(self.dirs.checkpoints_dir().join(id.as_str()))
+    }
+
     /// Límite manual de sesiones en memoria; `None` = automático según recursos medidos.
     pub(crate) fn max_native_suspended(&self) -> Option<usize> {
         self.with_db(|db| db.settings().get(SETTING_MAX_NATIVE))
@@ -750,11 +805,7 @@ impl Engine {
 
     /// Mayor memoria comprometida medida de un juego (mientras corría o al suspenderlo).
     fn peak_commit(&self, game: &GameId) -> Option<u64> {
-        let setting = self
-            .with_db(|db| db.settings().get(&setting_peak(game)))
-            .ok()
-            .flatten()
-            .and_then(|v| v.parse::<u64>().ok());
+        let setting = self.with_db(|db| db.settings().get(&setting_peak(game))).ok().flatten().and_then(|v| v.parse::<u64>().ok());
         let measured = self.with_db(|db| db.sessions().peak_commit(game)).ok().flatten();
         setting.max(measured)
     }
@@ -831,13 +882,12 @@ impl Engine {
         Some(v[v.len() / 2])
     }
 
-    fn load_session(&self, id: &SessionId) -> Result<Session, ApiError> {
-        self.with_db(|db| db.sessions().find(id))?
-            .ok_or_else(|| ApiError::new("NOT_FOUND", "Esa sesión de Quick Resume ya no existe."))
+    pub(crate) fn load_session(&self, id: &SessionId) -> Result<Session, ApiError> {
+        self.with_db(|db| db.sessions().find(id))?.ok_or_else(|| ApiError::new("NOT_FOUND", "Esa sesión de Quick Resume ya no existe."))
     }
 
     /// Guarda la sesión, registra la transición y avisa a la UI.
-    fn store(&self, s: &Session, prev: Option<SessionState>, note: Option<&str>) -> Result<(), ApiError> {
+    pub(crate) fn store(&self, s: &Session, prev: Option<SessionState>, note: Option<&str>) -> Result<(), ApiError> {
         self.with_db(|db| db.sessions().save(s, prev, note, now()))?;
         if prev != Some(s.state) || note.is_some() {
             tracing::info!(session = %s.id, game = %s.game_name, from = ?prev, to = ?s.state, tier = ?s.tier, note, "sesión");
@@ -852,7 +902,7 @@ impl Engine {
         Ok(())
     }
 
-    fn set_state(&self, s: &mut Session, to: SessionState, note: Option<&str>) -> Result<(), ApiError> {
+    pub(crate) fn set_state(&self, s: &mut Session, to: SessionState, note: Option<&str>) -> Result<(), ApiError> {
         let prev = s.state;
         if !prev.can_transition_to(to) {
             tracing::error!(session = %s.id, from = ?prev, to = ?to, "transición de estado inválida rechazada");
@@ -871,7 +921,7 @@ impl Engine {
         self.store(s, Some(prev), note)
     }
 
-    fn fail(&self, s: &mut Session, kind: FailureKind, detail: String) -> Result<(), ApiError> {
+    pub(crate) fn fail(&self, s: &mut Session, kind: FailureKind, detail: String) -> Result<(), ApiError> {
         if !s.state.can_transition_to(SessionState::Failed) {
             return Err(ApiError::new("INVALID_TRANSITION", format!("La sesión de {} ya terminó.", s.game_name)));
         }
@@ -1035,7 +1085,9 @@ impl Engine {
         let is_active = active == Some(&s.id) && s.state == SessionState::Running;
         let lifecycle = match s.lifecycle() {
             // Suspendida cuyos procesos ya no existen (aún sin pasar por el vigilante): huérfana.
-            Lifecycle::Suspended if s.state == SessionState::Suspended && !recoverable && note.as_deref() == Some("El proceso del juego ya no existe.") => {
+            Lifecycle::Suspended
+                if s.state == SessionState::Suspended && !recoverable && note.as_deref() == Some("El proceso del juego ya no existe.") =>
+            {
                 Lifecycle::Orphaned
             }
             l => l,
@@ -1060,17 +1112,19 @@ impl Engine {
         let root = self.dirs.root.clone();
         let (views, m) = blocking(move || (me.session_views(), nova_memory::sample(&root))).await?;
         let views = views?;
-        let suspended: Vec<&SessionView> = views
-            .iter()
-            .filter(|v| v.session.tier == SessionTier::Qr1 && v.session.state == SessionState::Suspended)
-            .collect();
+        let suspended: Vec<&SessionView> =
+            views.iter().filter(|v| v.session.tier == SessionTier::Qr1 && v.session.state == SessionState::Suspended).collect();
         let native = suspended.len();
-        let sum = |f: &dyn Fn(&LiveMem) -> Option<u64>| -> Option<u64> {
-            suspended.iter().map(|v| v.live.as_ref().and_then(f)).sum()
+        let sum = |f: &dyn Fn(&LiveMem) -> Option<u64>| -> Option<u64> { suspended.iter().map(|v| v.live.as_ref().and_then(f)).sum() };
+        let pressure = {
+            let (cu, cl) = m.enforced_commit();
+            preflight::pressure(cu, cl, m.ram_available_bytes, m.ram_total_bytes)
         };
-        let pressure = { let (cu, cl) = m.enforced_commit(); preflight::pressure(cu, cl, m.ram_available_bytes, m.ram_total_bytes) };
         let active = views.iter().find(|v| v.active).map(|v| v.session.id.to_string());
-        let headroom = { let (u, l) = m.enforced_commit(); l.zip(u).map(|(l, u)| l.saturating_sub(u)) };
+        let headroom = {
+            let (u, l) = m.enforced_commit();
+            l.zip(u).map(|(l, u)| l.saturating_sub(u))
+        };
         self.push_commit_sample(&m);
         // Capacidad para suspender el juego activo y abrir otro (sin conocer cuál: reserva de
         // política). El Switcher la muestra; la decisión real se repite con el juego concreto.
@@ -1085,6 +1139,7 @@ impl Engine {
             reserve_basis: "reserva de política (juego aún no elegido)".into(),
             trend_per_min: self.commit_trend_per_min(),
             suspended: self.suspended_loads(None),
+            profile: self.resource_profile(),
         });
         let nova_commit: Option<u64> = {
             // Consumo propio de NOVA (agente + interfaz), solo informativo: ya está dentro del
@@ -1108,7 +1163,8 @@ impl Engine {
                 "ceiling": preflight::AUTO_CEILING,
                 "deep": self.deep_suspend(),
                 "commit_headroom_bytes": headroom,
-                "safety_margin_bytes": preflight::MIN_COMMIT_HEADROOM,
+                "safety_margin_bytes": self.resource_profile().safety_margin(),
+                "profile": self.resource_profile().key(),
                 "default_launch_reserve_bytes": preflight::DEFAULT_LAUNCH_RESERVE,
             },
             "suspended_totals": {
@@ -1268,10 +1324,7 @@ impl Engine {
                     s.processes = to_procs(&tree, &HashMap::new());
                     if s.tier != SessionTier::Qr0 && !ac.is_empty() {
                         s.tier = SessionTier::Qr0;
-                        s.detail = Some(format!(
-                            "Anticheat en ejecución ({}): este juego no se suspenderá.",
-                            ac.join(", ")
-                        ));
+                        s.detail = Some(format!("Anticheat en ejecución ({}): este juego no se suspenderá.", ac.join(", ")));
                     }
                     if let Ok(mut a) = me.active.lock() {
                         *a = Some(s.id.clone());
@@ -1387,13 +1440,20 @@ impl Engine {
             if s.detail.as_deref() == Some(BACKGROUND_MSG) {
                 s.detail = None;
             }
-            self.window_stage(&mut s, ResumeStage::ForegroundConfirmed, &format!("Ventana en primer plano (confirmado por el agente). {ui_txt}"));
+            self.window_stage(
+                &mut s,
+                ResumeStage::ForegroundConfirmed,
+                &format!("Ventana en primer plano (confirmado por el agente). {ui_txt}"),
+            );
         } else {
             s.detail = Some(BACKGROUND_MSG.into());
             self.window_stage(
                 &mut s,
                 ResumeStage::BackgroundActive,
-                &format!("Windows no puso el juego en primer plano (primer plano: PID {}). {ui_txt}", fg.map(|p| p.to_string()).unwrap_or_else(|| "ninguno".into())),
+                &format!(
+                    "Windows no puso el juego en primer plano (primer plano: PID {}). {ui_txt}",
+                    fg.map(|p| p.to_string()).unwrap_or_else(|| "ninguno".into())
+                ),
             );
         }
         if let Ok(mut a) = self.active.lock() {
@@ -1412,12 +1472,7 @@ impl Engine {
 
     /// `freeing`: sesión suspendida que se va a reanudar justo después (no cuenta para el límite).
     /// `next`: juego que se abrirá a continuación (para reservar su memoria comprometida medida).
-    async fn suspend_locked(
-        self: &Arc<Self>,
-        mut s: Session,
-        freeing: Option<&SessionId>,
-        next: Option<&GameId>,
-    ) -> ApiResult {
+    async fn suspend_locked(self: &Arc<Self>, mut s: Session, freeing: Option<&SessionId>, next: Option<&GameId>) -> ApiResult {
         if s.state != SessionState::Running {
             return Err(ApiError::new("INVALID_STATE", format!("{} no está en marcha.", s.game_name)));
         }
@@ -1445,9 +1500,9 @@ impl Engine {
         let max = self.max_native_suspended();
         let (launch_reserve, reserve_basis) = self.launch_reserve(next, freeing.is_some());
         let deep = self.deep_suspend();
-        let user_blocked = s.game_id.as_ref().is_some_and(|g| {
-            matches!(self.with_db(|db| db.settings().get(&format!("qr.never.{g}"))), Ok(Some(_)))
-        });
+        let profile = self.resource_profile();
+        let user_blocked =
+            s.game_id.as_ref().is_some_and(|g| matches!(self.with_db(|db| db.settings().get(&setting_never(g))), Ok(Some(_))));
         let (p, probe, root) = (Arc::clone(&self.platform), s.clone(), self.dirs.root.clone());
         let known_ac = !anticheat.is_empty();
         let suspended = self.suspended_loads(freeing);
@@ -1457,7 +1512,8 @@ impl Engine {
             let tree = current_tree(p.as_ref(), &snap, &probe, None);
             // Hilos ya suspendidos antes de NOVA (línea base): se guarda en la sesión antes de
             // tocar nada, para que una recuperación tras un cierre inesperado sepa qué deshacer.
-            let base: HashMap<u32, u32> = p.threads(&tree.iter().map(|t| t.pid).collect::<Vec<_>>()).into_iter().map(|(k, v)| (k, v.suspended)).collect();
+            let base: HashMap<u32, u32> =
+                p.threads(&tree.iter().map(|t| t.pid).collect::<Vec<_>>()).into_iter().map(|(k, v)| (k, v.suspended)).collect();
             let signals = nova_restore::compat::process_signals(&snap, &tree);
             // Solo las señales que bloquean (certeza alta o media), con su evidencia.
             let ac: Vec<String> = if nova_restore::compat::blocking_vendors(&signals).is_empty() {
@@ -1476,11 +1532,8 @@ impl Engine {
                 None
             };
             // Con anticheat ni siquiera se piden permisos de suspensión sobre el juego.
-            let access = if ac.is_empty() && !known_ac {
-                tree.iter().map(|t| (t.pid, p.check_access(t.pid))).collect()
-            } else {
-                Vec::new()
-            };
+            let access =
+                if ac.is_empty() && !known_ac { tree.iter().map(|t| (t.pid, p.check_access(t.pid))).collect() } else { Vec::new() };
             let m = nova_memory::sample(&root);
             let input = PreflightInput {
                 game_name: probe.game_name.clone(),
@@ -1500,6 +1553,7 @@ impl Engine {
                 trend_per_min: trend,
                 suspended,
                 user_blocked,
+                profile,
             };
             (tree, input, m, low_ac, base)
         })
@@ -1513,7 +1567,8 @@ impl Engine {
             if PERMISSION_BLOCKS.contains(&block.code) {
                 // Error de permisos: no se suspende en esta sesión, pero no se bloquea el juego.
                 s.tier = SessionTier::Qr0;
-                s.detail = Some(format!("Error de permisos: {} NOVA lo volverá a comprobar la próxima vez que abras el juego.", block.message));
+                s.detail =
+                    Some(format!("Error de permisos: {} NOVA lo volverá a comprobar la próxima vez que abras el juego.", block.message));
                 if let Some(g) = &s.game_id {
                     let mut a = Attempt::new(now(), Some(s.id.as_str().to_string()), Outcome::PermissionError, block.message.clone());
                     a.kind = Some(block.code.to_string());
@@ -1528,7 +1583,9 @@ impl Engine {
                 }
                 self.store(&s, Some(s.state), Some(&format!("Bloqueado: {}", block.code)))?;
             } else {
-                self.with_db(|db| db.sessions().event(&s.id, None, None, Some(&format!("Suspensión rechazada: {}", block.message)), now()))?;
+                self.with_db(|db| {
+                    db.sessions().event(&s.id, None, None, Some(&format!("Suspensión rechazada: {}", block.message)), now())
+                })?;
             }
             let err = ApiError::new(block.code, block.message);
             return Err(match block.candidate {
@@ -1635,7 +1692,16 @@ impl Engine {
                         let who: Vec<String> = rc
                             .pending_kernel
                             .iter()
-                            .map(|t| format!("TID {} de {} ({}, contador {}→{})", t.tid, proc_role(&tree, t.pid), t.wait_reason_name, t.suspend_count_before, t.suspend_count))
+                            .map(|t| {
+                                format!(
+                                    "TID {} de {} ({}, contador {}→{})",
+                                    t.tid,
+                                    proc_role(&tree, t.pid),
+                                    t.wait_reason_name,
+                                    t.suspend_count_before,
+                                    t.suspend_count
+                                )
+                            })
                             .collect();
                         tracing::warn!(
                             session = %s.id,
@@ -1660,7 +1726,8 @@ impl Engine {
                 };
                 if let Some(g) = &s.game_id {
                     let outcome = if rc.pending_kernel.is_empty() { Outcome::Suspended } else { Outcome::SuspendedKernelWait };
-                    let mut a = Attempt::new(now(), Some(s.id.as_str().to_string()), outcome, format!("suspendido y verificado en {ms} ms"));
+                    let mut a =
+                        Attempt::new(now(), Some(s.id.as_str().to_string()), outcome, format!("suspendido y verificado en {ms} ms"));
                     a.threads = rc.pending_kernel.iter().map(|t| t.tid).collect();
                     if let Some(t) = rc.pending_kernel.first() {
                         let (name, role) = proc_name_role(&tree, t.pid);
@@ -1759,7 +1826,8 @@ impl Engine {
                 match &failure {
                     Some(rep) => {
                         let summary = failure_summary(rep, &tree);
-                        let kw = rep.kernel_wait.as_ref().and_then(|k| k.result.as_ref().err()).map(|r| format!("{}: {}", r.code, r.detail));
+                        let kw =
+                            rep.kernel_wait.as_ref().and_then(|k| k.result.as_ref().err()).map(|r| format!("{}: {}", r.code, r.detail));
                         tracing::warn!(
                             session = %s.id,
                             game = %s.game_name,
@@ -1773,18 +1841,16 @@ impl Engine {
                         );
                         let _ = self.with_db(|db| db.sessions().event(&s.id, None, None, Some(&summary), now()));
                     }
-                    None => tracing::warn!(session = %s.id, error = %msg, "suspensión no verificada: la plataforma no entregó evidencia por hilo"),
+                    None => {
+                        tracing::warn!(session = %s.id, error = %msg, "suspensión no verificada: la plataforma no entregó evidencia por hilo")
+                    }
                 }
                 let attempt = attempt_from_failure(&e, failure.as_ref(), &tree, &s.id, diag);
                 let sig = attempt.signature();
                 let cause = attempt.cause.clone();
                 let outcome = attempt.outcome;
                 let assessment = s.game_id.as_ref().map(|g| self.record_attempt(g, attempt));
-                let in_session = s
-                    .game_id
-                    .as_ref()
-                    .map(|g| self.compat_history(g).same_in_session(s.id.as_str(), &sig))
-                    .unwrap_or(0);
+                let in_session = s.game_id.as_ref().map(|g| self.compat_history(g).same_in_session(s.id.as_str(), &sig)).unwrap_or(0);
                 let confirmed = assessment.as_ref().is_some_and(|a| a.status == CompatStatus::ConfirmedIncompatible);
 
                 if let SuspendError::RollbackFailed { pids } = &e {
@@ -1828,7 +1894,9 @@ impl Engine {
                         "{status_label}: {cause}. NOVA canceló la suspensión y reanudó el juego. No lo volverá a intentar en esta partida; lo intentará de nuevo la próxima vez que abras el juego."
                     )
                 } else {
-                    format!("{status_label}: {cause}. NOVA canceló la suspensión y reanudó el juego; sigue en marcha y puedes reintentarlo.")
+                    format!(
+                        "{status_label}: {cause}. NOVA canceló la suspensión y reanudó el juego; sigue en marcha y puedes reintentarlo."
+                    )
                 };
                 s.detail = Some(detail.clone());
                 self.set_state(&mut s, SessionState::Running, Some(&detail))?;
@@ -2054,7 +2122,11 @@ impl Engine {
                 Ok(v)
             }
             Err(ResumeError::AllGone) => {
-                self.fail(&mut s, FailureKind::Lost, "El juego se cerró mientras estaba suspendido; la sesión no se puede recuperar.".into())?;
+                self.fail(
+                    &mut s,
+                    FailureKind::Lost,
+                    "El juego se cerró mientras estaba suspendido; la sesión no se puede recuperar.".into(),
+                )?;
                 Err(ApiError::new("SESSION_LOST", "El juego se cerró mientras estaba suspendido; la sesión no se puede recuperar."))
             }
             Err(e) => {
@@ -2100,9 +2172,15 @@ impl Engine {
         self.set_state(&mut s, SessionState::Capturing, Some("Guardando estado del emulador"))?;
         let dir = self.session_dir(&s.id);
         let (p, ids) = (Arc::clone(&self.platform), proc_ids(&s));
+        let store = self.checkpoint_store(&s.id);
+        let (sid, gid, gname, adapter_id) =
+            (s.id.to_string(), s.game_id.as_ref().map(|g| g.to_string()), s.game_name.clone(), adapter.id());
         let res = blocking(move || {
             let saved = adapter.save_state(&profile, &dir, QRE_SAVE_TIMEOUT)?;
             emulators::verify_state(&saved)?;
+            // QR-P: copia verificada y manifiesto en el almacén de checkpoints. Si falla (p. ej.
+            // sin espacio), el estado del emulador sigue siendo válido: se avisa, no se pierde.
+            let durable = commit_checkpoint(&store, &saved, sid, gid, gname, adapter_id);
             let _ = adapter.request_quit(&profile);
             let deadline = Instant::now() + Duration::from_secs(10);
             let mut exited = false;
@@ -2113,11 +2191,11 @@ impl Engine {
                 }
                 std::thread::sleep(Duration::from_millis(200));
             }
-            Ok::<_, String>((saved, exited))
+            Ok::<_, String>((saved, exited, durable))
         })
         .await?;
         match res {
-            Ok((saved, exited)) => {
+            Ok((saved, exited, durable)) => {
                 s.checkpoint = Some(Checkpoint {
                     path: saved.path.clone(),
                     bytes: saved.size,
@@ -2126,7 +2204,16 @@ impl Engine {
                     saved_at: saved.saved_at,
                 });
                 s.captured_at = Some(now());
-                s.detail = (!exited).then(|| format!("Estado guardado, pero {label} no se cerró solo: ciérralo para liberar memoria."));
+                let mut warnings = Vec::new();
+                if !exited {
+                    warnings.push(format!("Estado guardado, pero {label} no se cerró solo: ciérralo para liberar memoria."));
+                }
+                if let Err(why) = &durable {
+                    warnings.push(format!(
+                        "No se pudo guardar la copia de seguridad del estado ({why}); el estado del emulador sigue disponible."
+                    ));
+                }
+                s.detail = (!warnings.is_empty()).then(|| warnings.join(" "));
                 if exited {
                     s.processes.clear();
                 }
@@ -2149,7 +2236,26 @@ impl Engine {
         }
         let saved = saved_state_of(&s).ok_or_else(|| ApiError::new("INVALID_STATE", "La sesión no tiene estado guardado."))?;
         let check = saved.clone();
-        if let Err(e) = blocking(move || emulators::verify_state(&check)).await? {
+        let store = self.checkpoint_store(&s.id);
+        let verified = blocking(move || {
+            if emulators::verify_state(&check).is_ok() {
+                return Ok(false);
+            }
+            // QR-P: la copia de trabajo falta o está dañada → se repone desde el almacén si su
+            // copia verificada coincide con el estado de esta sesión.
+            match store.latest_valid() {
+                Some(m) if m.sha256 == check.sha256 => store
+                    .repair_working_copy(&m, std::path::Path::new(&check.path))
+                    .map_err(|e| e.message())
+                    .and_then(|_| emulators::verify_state(&check).map(|_| true)),
+                _ => emulators::verify_state(&check).map(|_| false),
+            }
+        })
+        .await?;
+        if let Ok(true) = verified {
+            tracing::warn!(session = %s.id, "estado del emulador reparado desde el almacén de checkpoints");
+        }
+        if let Err(e) = verified {
             self.fail(&mut s, FailureKind::Corrupt, format!("{e} No se cargará."))?;
             return Err(ApiError::new("CHECKPOINT_CORRUPT", format!("{e} No se cargará.")));
         }
@@ -2217,6 +2323,8 @@ impl Engine {
     pub(crate) async fn switch_to(self: &Arc<Self>, target: GameId, confirm_qr0: bool) -> ApiResult {
         let _op = self.qr_op.lock().await;
         let mut previous = Value::Null;
+        // Sesión que este cambio suspendió: si el destino no llega a abrirse, se reanuda (R1).
+        let mut suspended_here: Option<SessionId> = None;
         let freeing = self
             .with_db(|db| db.sessions().live_for_game(&target))?
             .filter(|t| t.tier == SessionTier::Qr1 && t.state == SessionState::Suspended)
@@ -2242,7 +2350,10 @@ impl Engine {
                     previous = json!({ "session_id": cur.id, "action": "left_running" });
                 } else {
                     match self.suspend_locked(cur.clone(), freeing.as_ref(), Some(&target)).await {
-                        Ok(v) => previous = json!({ "session_id": cur.id, "action": "suspended", "session": v }),
+                        Ok(v) => {
+                            suspended_here = Some(cur.id.clone());
+                            previous = json!({ "session_id": cur.id, "action": "suspended", "session": v });
+                        }
                         Err(e) if PERMANENT_BLOCKS.contains(&e.code.as_str()) || e.code == "SUSPEND_FAILED" && !confirm_qr0 => {
                             // Acaba de resultar no compatible: el usuario decide si seguir.
                             return Err(ApiError::new("CONFIRM_QR0", format!("{} {}", e.message, qr0_msg(None))));
@@ -2255,8 +2366,41 @@ impl Engine {
                 }
             }
         }
-        let launched = self.launch_locked(target).await?;
+        let launched = match self.launch_locked(target).await {
+            Ok(v) => v,
+            Err(e) => return Err(self.rollback_switch(e, suspended_here).await),
+        };
         Ok(json!({ "previous": previous, "target": launched }))
+    }
+
+    /// R1: el juego destino no se abrió después de suspender el activo. Se reanuda el juego que
+    /// este cambio suspendió (todo o nada a nivel de «cambiar de juego») y el error lo indica, para
+    /// que el usuario no se quede sin ningún juego en marcha.
+    async fn rollback_switch(self: &Arc<Self>, mut err: ApiError, suspended_here: Option<SessionId>) -> ApiError {
+        let Some(id) = suspended_here else { return err };
+        let restored = match self.load_session(&id) {
+            Ok(s) if s.state == SessionState::Suspended => match self.resume_locked(s).await {
+                Ok(_) => true,
+                Err(re) => {
+                    tracing::warn!(session = %id, code = %re.code, "cambio de juego: no se pudo reanudar el juego anterior");
+                    false
+                }
+            },
+            _ => false,
+        };
+        tracing::warn!(session = %id, restored, code = %err.code, "cambio de juego: el destino no se abrió");
+        err.message = if restored {
+            format!("{} Se reanudó el juego anterior.", err.message)
+        } else {
+            format!("{} El juego anterior sigue suspendido: puedes reanudarlo desde Quick Resume.", err.message)
+        };
+        let mut data = err.data.take().unwrap_or_else(|| json!({}));
+        if let Some(o) = data.as_object_mut() {
+            o.insert("previous_session".into(), json!(id));
+            o.insert("previous_restored".into(), json!(restored));
+        }
+        err.data = Some(data);
+        err
     }
 
     // ------------------------------------------------------------ cerrar / descartar
@@ -2401,7 +2545,8 @@ impl Engine {
         let _op = self.qr_op.lock().await;
         let mut s = self.load_session(&id)?;
         let any_alive = proc_ids(&s).iter().any(|i| self.platform.alive(i));
-        if !matches!(s.state, SessionState::Running | SessionState::Suspended | SessionState::Closing | SessionState::Failed) || !any_alive {
+        if !matches!(s.state, SessionState::Running | SessionState::Suspended | SessionState::Closing | SessionState::Failed) || !any_alive
+        {
             return Err(ApiError::new("INVALID_STATE", "Esta sesión no tiene procesos que cerrar."));
         }
         if !confirm {
@@ -2440,12 +2585,7 @@ impl Engine {
             self.set_state(&mut s, SessionState::Ended, None)?;
             Ok(json!({ "closed": true }))
         } else {
-            let msg = format!(
-                "No se pudieron terminar todos los procesos de {} ({:?}). {}",
-                s.game_name,
-                still,
-                errors.join("; ")
-            );
+            let msg = format!("No se pudieron terminar todos los procesos de {} ({:?}). {}", s.game_name, still, errors.join("; "));
             self.with_db(|db| db.sessions().event(&s.id, None, None, Some(&msg), now()))?;
             Err(ApiError::new("FORCE_CLOSE_FAILED", msg))
         }
@@ -2460,16 +2600,20 @@ impl Engine {
                 format!("Descartar borra el estado guardado de {}. No se podrá recuperar.", s.game_name),
             )),
             SessionState::Saved | SessionState::Failed => {
-                if s.tier == SessionTier::Qr1 && proc_ids(&s).iter().any(|i| self.platform.alive(i)) && s.failure != Some(FailureKind::Lost) {
+                if s.tier == SessionTier::Qr1 && proc_ids(&s).iter().any(|i| self.platform.alive(i)) && s.failure != Some(FailureKind::Lost)
+                {
                     return Err(ApiError::new("INVALID_STATE", "El juego sigue abierto; usa «Cerrar»."));
                 }
                 if s.checkpoint.is_some() {
                     // Solo la carpeta propia de la sesión, y solo con confirmación explícita.
                     let dir = self.session_dir(&s.id);
                     if dir.starts_with(self.dirs.root.join("sessions")) && dir.is_dir() {
-                        std::fs::remove_dir_all(&dir)
-                            .map_err(|e| ApiError::new("IO", format!("No se pudo borrar el estado: {e}")))?;
+                        std::fs::remove_dir_all(&dir).map_err(|e| ApiError::new("IO", format!("No se pudo borrar el estado: {e}")))?;
                     }
+                    // Y su copia verificada en el almacén de checkpoints (QR-P).
+                    self.checkpoint_store(&s.id)
+                        .remove()
+                        .map_err(|e| ApiError::new("IO", format!("No se pudo borrar el checkpoint: {e}")))?;
                     s.checkpoint = None;
                 }
                 s.detail = Some("Descartada por el usuario.".into());
@@ -2504,23 +2648,21 @@ impl Engine {
                 },
                 (SessionTier::QrE, SessionState::Capturing | SessionState::Restoring) if alive.is_empty() => {
                     if s.checkpoint.as_ref().is_some_and(checkpoint_present) {
-                        self.set_state(&mut s, SessionState::Saved, Some("NOVA se cerró durante la operación; el estado guardado sigue disponible."))
+                        self.set_state(
+                            &mut s,
+                            SessionState::Saved,
+                            Some("NOVA se cerró durante la operación; el estado guardado sigue disponible."),
+                        )
                     } else {
                         s.detail = Some("NOVA se cerró durante la operación y el emulador ya no está abierto.".into());
                         self.set_state(&mut s, SessionState::Ended, None)
                     }
                 }
-                (_, SessionState::Suspended) if rebooted => self.fail(
-                    &mut s,
-                    FailureKind::LostReboot,
-                    "Windows se reinició: las sesiones en memoria (QR-1) no sobreviven a un reinicio.".into(),
-                ),
-                (_, SessionState::Suspended) if !main_alive(self.platform.as_ref(), &s) => self.fail(
-                    &mut s,
-                    FailureKind::Lost,
-                    "El juego se cerró mientras estaba suspendido; la sesión no se puede recuperar.".into(),
-                ),
-                (_, SessionState::Suspended) => Ok(()),
+                // La identidad verificada (PID + hora de creación sobre el mismo handle) manda
+                // sobre la heurística del arranque: un proceso vivo con la misma identidad no
+                // puede venir de un arranque anterior (p. ej. tras hibernar, o si el reloj se
+                // ajustó). Ver `recovery::assess_suspended`.
+                (_, SessionState::Suspended) => self.apply_recovery_verdict(&mut s, crate::recovery::Scenario::AgentStart, rebooted),
                 (_, SessionState::Launching) => {
                     s.detail = Some("NOVA se reinició antes de encontrar el proceso del juego.".into());
                     self.set_state(&mut s, SessionState::Ended, None)
@@ -2580,6 +2722,11 @@ impl Engine {
 
     /// Una pasada del vigilante: procesos terminados, archivos de estado y juego en primer plano.
     pub async fn watch_tick(self: &Arc<Self>) {
+        // Transición del sistema en curso o salto de reloj (equipo suspendido): lo atiende el
+        // coordinador de recuperación (`recovery`).
+        if self.power_watch(now()) {
+            return;
+        }
         if !self.has_live_sessions() {
             return;
         }
@@ -2665,7 +2812,10 @@ impl Engine {
             self.push_commit_sample(m);
         }
         if let Some(m) = mem.as_ref().filter(|_| any_suspended) {
-            let pr = { let (cu, cl) = m.enforced_commit(); preflight::pressure(cu, cl, m.ram_available_bytes, m.ram_total_bytes) };
+            let pr = {
+                let (cu, cl) = m.enforced_commit();
+                preflight::pressure(cu, cl, m.ram_available_bytes, m.ram_total_bytes)
+            };
             let alerted = self.pressure_alert.load(Ordering::SeqCst);
             if pr == preflight::Pressure::Critical && !alerted {
                 self.pressure_alert.store(true, Ordering::SeqCst);
@@ -2737,11 +2887,13 @@ impl Engine {
                         }
                         self.window_stage(&mut s, ResumeStage::ForegroundConfirmed, "La ventana del juego está en primer plano");
                     }
-                    Some(ResumeStage::FocusRequested)
-                        if s.window_stage_at.is_some_and(|t| now() - t >= FOCUS_RESOLVE_SECS) =>
-                    {
+                    Some(ResumeStage::FocusRequested) if s.window_stage_at.is_some_and(|t| now() - t >= FOCUS_RESOLVE_SECS) => {
                         s.detail = Some(BACKGROUND_MSG.into());
-                        self.window_stage(&mut s, ResumeStage::BackgroundActive, "Nadie confirmó el primer plano: el juego quedó detrás de otra ventana");
+                        self.window_stage(
+                            &mut s,
+                            ResumeStage::BackgroundActive,
+                            "Nadie confirmó el primer plano: el juego quedó detrás de otra ventana",
+                        );
                     }
                     _ => {}
                 }
@@ -2754,9 +2906,17 @@ impl Engine {
             if !s.hidden_windows.is_empty() && !keep_hidden {
                 let saved = std::mem::take(&mut s.hidden_windows);
                 let alive = alive_pids(self.platform.as_ref(), &s);
-                let rep = if alive.is_empty() { UnhideReport::default() } else { unhide_windows(self.platform.as_ref(), &saved, &alive, Duration::ZERO) };
+                let rep = if alive.is_empty() {
+                    UnhideReport::default()
+                } else {
+                    unhide_windows(self.platform.as_ref(), &saved, &alive, Duration::ZERO)
+                };
                 tracing::info!(session = %s.id, state = s.state.key(), shown = rep.shown, skipped = rep.skipped, "vigilante: ventanas ocultas restauradas");
-                let note = if rep.shown > 0 { format!("{} ventana(s) que NOVA había ocultado vuelven a verse", rep.shown) } else { "Ventanas ocultas descartadas: ya no existen".into() };
+                let note = if rep.shown > 0 {
+                    format!("{} ventana(s) que NOVA había ocultado vuelven a verse", rep.shown)
+                } else {
+                    "Ventanas ocultas descartadas: ya no existen".into()
+                };
                 let _ = self.store(&s, Some(s.state), Some(&note));
             }
             if let Some(fg) = fg {
@@ -2799,6 +2959,21 @@ impl Engine {
         }
         self.with_db(|db| db.settings().set(SETTING_MAX_NATIVE, &n.to_string()))?;
         Ok(json!({ "max_native_suspended": self.max_native_suspended() }))
+    }
+
+    pub(crate) fn resource_profile(&self) -> admission::ResourceProfile {
+        self.with_db(|db| db.settings().get(SETTING_PROFILE))
+            .ok()
+            .flatten()
+            .and_then(|v| admission::ResourceProfile::from_key(&v))
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn set_resource_profile(&self, profile: &str) -> ApiResult {
+        let p = admission::ResourceProfile::from_key(profile)
+            .ok_or_else(|| ApiError::new("INVALID_INPUT", format!("Perfil de recursos desconocido: {profile}")))?;
+        self.with_db(|db| db.settings().set(SETTING_PROFILE, p.key()))?;
+        Ok(json!({ "profile": p.key(), "safety_margin_bytes": p.safety_margin() }))
     }
 
     pub(crate) fn set_deep(&self, enabled: bool) -> ApiResult {
@@ -2850,9 +3025,23 @@ impl Engine {
     }
 
     /// `qr_game_compat`: estado de compatibilidad y historial completo (más reciente primero).
+    /// R5: preferencia del usuario «no suspender nunca este juego» (`qr.never.<juego>`). La lee
+    /// `suspend_locked` (bloqueo `USER_BLOCKED` en el preflight); el juego sigue en seguimiento.
+    pub(crate) fn set_never_suspend(&self, game: GameId, never: bool) -> ApiResult {
+        let key = setting_never(&game);
+        if never {
+            self.with_db(|db| db.settings().set(&key, "1"))?;
+        } else {
+            self.with_db(|db| db.settings().delete(&key))?;
+        }
+        tracing::info!(game = %game, never, "Quick Resume: preferencia «no suspender nunca»");
+        Ok(json!({ "game_id": game, "never": never }))
+    }
+
     pub(crate) fn game_compat(&self, game: GameId) -> ApiResult {
         let h = self.compat_history(&game);
         let blocked = self.with_db(|db| db.settings().get(&setting_blocked(&game)))?;
+        let never = self.with_db(|db| db.settings().get(&setting_never(&game)))?.is_some();
         let mut attempts = h.attempts.clone();
         attempts.reverse();
         Ok(json!({
@@ -2862,6 +3051,7 @@ impl Engine {
             "reevaluations": h.reevaluations,
             "verifier": qr_compat::VERIFIER_VERSION,
             "policy_block": blocked,
+            "never": never,
         }))
     }
 
@@ -2876,7 +3066,12 @@ impl Engine {
             }
             let game = GameId(key.trim_start_matches("qr.blocked.").to_string());
             let mut h = self.compat_history(&game);
-            h.attempts.push(Attempt::new(now(), None, Outcome::Legacy, format!("Bloqueo heredado de una versión anterior (no cuenta): {value}")));
+            h.attempts.push(Attempt::new(
+                now(),
+                None,
+                Outcome::Legacy,
+                format!("Bloqueo heredado de una versión anterior (no cuenta): {value}"),
+            ));
             if self.save_compat_history(&game, &h).is_ok() && self.with_db(|db| db.settings().delete(&key)).is_ok() {
                 tracing::info!(game = %game, "bloqueo heredado tras un único fallo: migrado al historial; el juego vuelve a evaluarse");
             }
@@ -2968,7 +3163,18 @@ mod failure_log_tests {
     #[test]
     fn summary_says_when_windows_gave_no_thread_detail() {
         let t = spiderman_tree();
-        let rep = SuspendFailureReport { error: "x".into(), kind: "FAILED", kernel_wait: None, rollback: None, failed_pid: Some(12120), new_pid: None, verify_attempts: 0, elapsed_ms: 1, processes: vec![], threads: None };
+        let rep = SuspendFailureReport {
+            error: "x".into(),
+            kind: "FAILED",
+            kernel_wait: None,
+            rollback: None,
+            failed_pid: Some(12120),
+            new_pid: None,
+            verify_attempts: 0,
+            elapsed_ms: 1,
+            processes: vec![],
+            threads: None,
+        };
         assert!(failure_summary(&rep, &t).contains("Windows no entregó el detalle de los hilos"));
     }
 
@@ -3006,7 +3212,10 @@ mod failure_log_tests {
         // Hilos activos: suspensión parcial, con el proceso auxiliar como afectado (no el principal).
         let a = attempt_from_failure(&inc, Some(&rep_with("INCOMPLETE", Some(("USER_CPU", false)), true)), &t, &sid, Some("d.json".into()));
         assert_eq!(a.outcome, Outcome::PartialSuspension);
-        assert_eq!((a.process.as_deref(), a.process_role.as_deref(), a.kind.as_deref()), (Some("crs-handler.exe"), Some("auxiliary"), Some("USER_CPU")));
+        assert_eq!(
+            (a.process.as_deref(), a.process_role.as_deref(), a.kind.as_deref()),
+            (Some("crs-handler.exe"), Some("auxiliary"), Some("USER_CPU"))
+        );
         assert_eq!(a.threads, vec![7]);
         assert!(a.rollback.as_deref().unwrap().starts_with("verificado"));
         assert!(a.cause.contains("proceso auxiliar crs-handler.exe") && !a.cause.contains("no compatible"));

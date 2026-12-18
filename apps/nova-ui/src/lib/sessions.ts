@@ -1,6 +1,7 @@
 // Presentación de las sesiones de Quick Resume. Los estados vienen del agente; aquí solo se
 // traducen a los nombres que ve el usuario.
 
+import { relative } from "./format";
 import type { Game, ResumeStage, Session, SessionBadge, SessionState, SessionTier } from "./types";
 
 /** Estado visible en el Switcher y en Quick Resume. */
@@ -86,9 +87,25 @@ export const BUSY: SessionState[] = ["LAUNCHING", "CAPTURING", "RESTORING", "CLO
 
 /** Explicación breve de qué sobrevive y qué no (nunca promete más de lo que hay). */
 export function persistenceNote(s: Session): string {
-  if (s.tier === "QRE") return "Sobrevive a reinicios: está guardada en disco.";
+  if (s.tier === "QRE") return "Sobrevive a apagar y reiniciar: el estado está guardado y verificado en disco.";
   if (s.tier === "QR0") return "En esta partida no se suspende: el motivo aparece abajo.";
-  return "Se pierde si reinicias Windows, si cierras el juego o si el proceso termina.";
+  return "Sobrevive a la suspensión y a la hibernación de Windows. Se pierde si apagas (también con Inicio rápido) o reinicias, si cierras el juego o si el proceso termina.";
+}
+
+/** Qué pasó con la sesión la última vez que Windows se suspendió, hibernó o se apagó. */
+export function continuityNote(s: Session): string | null {
+  switch (s.continuity) {
+    case "SYSTEM_SUSPENDED":
+      return "Windows se está suspendiendo con esta sesión en pausa.";
+    case "PRESERVED":
+      return `Conservada tras la suspensión o hibernación de Windows${s.continuity_at ? ` (${relative(s.continuity_at).toLowerCase()})` : ""}: mismo proceso, verificado por NOVA.`;
+    case "LOST":
+      return "Se perdió con el apagado o el reinicio de Windows.";
+    case "RECOVERY_FAILED":
+      return "NOVA no pudo comprobarla al volver de la suspensión de Windows.";
+    default:
+      return null;
+  }
 }
 
 /** Estado de un juego para portadas y filas: el de su sesión si la hay; si no, cerrado o no instalado. */

@@ -6,8 +6,8 @@
 //!
 //! `sessions` puede referenciar `library::GameId`; `library` nunca conoce `sessions`.
 
-pub mod library;
 pub mod hotkey;
+pub mod library;
 pub mod padcombo;
 pub mod sessions;
 

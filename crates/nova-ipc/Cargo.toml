@@ -13,5 +13,10 @@ thiserror.workspace = true
 tokio.workspace = true
 interprocess.workspace = true
 
+# SDDL del descriptor de seguridad del pipe (R3). Ya es dependencia de `interprocess` en Windows
+# (misma versión en Cargo.lock); MIT/Apache-2.0.
+[target.'cfg(windows)'.dependencies]
+widestring = "1"
+
 [lints]
 workspace = true

@@ -225,7 +225,7 @@ de memoria/almacenamiento con datos medidos.
 
 | # | Decisión | Resultado | ADR |
 |---|---|---|---|
-| **D1** | Alcance de Quick Resume | QR-1 (suspensión en memoria mientras el proceso vive) + QR-E (save states de emuladores). Condiciones: RAM residente ≠ memoria comprometida; nunca afirmar que QR-1 libera VRAM; avisar que las sesiones nativas se pierden al reiniciar; máximo inicial **1** sesión nativa suspendida | [0002](adr/0002-alcance-quick-resume.md) |
+| **D1** | Alcance de Quick Resume | QR-1 (suspensión en memoria mientras el proceso vive) + QR-E (save states de emuladores). Condiciones: RAM residente ≠ memoria comprometida; nunca afirmar que QR-1 libera VRAM; avisar que las sesiones nativas se pierden al reiniciar; máximo inicial **1** sesión nativa suspendida (revisado: límite automático por recursos y perfiles, [0009](adr/0009-limite-automatico-y-perfiles.md)) | [0002](adr/0002-alcance-quick-resume.md) |
 | **D2** | Topología | NOVA Agent independiente; mantiene Switcher, atajos y sesiones con la ventana cerrada; sin administrador | [0003](adr/0003-nova-agent.md) |
 | **D3** | Suspensión | `NtSuspendProcess` experimental tras `ProcessController`. **Sin** fallback automático a `SuspendThread` en juegos reales. Suspensión todo-o-nada con rollback; si no es segura → `Incompatible` | [0004](adr/0004-process-controller.md) |
 | **D4** | Portadas | Locales por defecto; servicio externo opcional con API key del usuario guardada en Windows Credential Manager | [0005](adr/0005-portadas.md) |
@@ -313,4 +313,29 @@ Base de datos: migración v2 (sesiones).
 - Base de datos: migración v4.
 - Detalle en [SCARLETT-NOVA-INTEGRATION.md](SCARLETT-NOVA-INTEGRATION.md) y pruebas en
   [QUICK-RESUME-TESTING.md](QUICK-RESUME-TESTING.md).
+
+## 15. NOVA HUB 2.0 (2026-12-18)
+
+Plan, investigación y clasificación de alternativas en
+[NOVA-2-IMPLEMENTATION-PLAN.md](NOVA-2-IMPLEMENTATION-PLAN.md). Resumen:
+
+- **QR-S**: continuidad ante suspensión/hibernación/apagado de Windows con reconciliación por
+  identidad y diario de energía ([ADR-0008](adr/0008-continuidad-energia-qr-s.md)).
+- **Botón «Hibernar»**: `system_hibernate` (confirmación obligatoria, `SetSuspendState` con
+  `SeShutdownPrivilege`) para conservar los juegos en memoria al apagar el equipo.
+- **QR-P para emuladores**: almacén de checkpoints con manifiesto, sha256 y reparación
+  (`nova-restore/src/checkpoint.rs`).
+- **Integración con Windows**: inicio con Windows (clave `Run` del usuario), volumen (Core Audio),
+  bandeja con estado, arranque `--tray`, notificación de energía en el agente.
+- **Recursos**: perfiles `BALANCED`/`PERFORMANCE`/`CAPACITY` ([ADR-0009](adr/0009-limite-automatico-y-perfiles.md)).
+- **Seguridad del canal**: DACL del named pipe (usuario + SYSTEM) y `AllowSetForegroundWindow`
+  solo para la interfaz suscrita.
+- **Protocolo IPC 2**: `qr_set_never`, `power_state`, `volume_get`, `volume_set`,
+  `startup_config`, `startup_set`, `qr_set_resource_profile`; eventos `power_changed` y
+  `volume_changed`; el cliente comprueba la versión al conectar (`PROTOCOL_MISMATCH`).
+- **Base de datos**: migración v9 (`sessions.continuity`, `sessions.continuity_at`, `power_events`).
+- **SQLite en código asíncrono (AR1)**: `with_db` recibe un cierre síncrono, así que el candado no
+  cruza ningún `.await`; un pánico dentro de una consulta ya no deja la base bloqueada.
+- **Calidad**: CI en `.github/workflows/ci.yml`, `rustfmt.toml`, E2E `scripts/e2e-browser.mjs`,
+  laboratorio de energía `scripts/verify-power.ps1`.
 

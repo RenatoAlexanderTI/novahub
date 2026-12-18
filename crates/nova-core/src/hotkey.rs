@@ -22,8 +22,19 @@ const NAMED: &[&str] = &["Space", "Insert", "Home", "End", "PageUp", "PageDown",
 
 /// Combinaciones reservadas por Windows, la Xbox Game Bar o de uso universal.
 const RESERVED: &[&str] = &[
-    "Alt+Tab", "Alt+F4", "Ctrl+Alt+Delete", "Ctrl+Shift+Escape", "Win+L", "Win+D", "Win+G", "Win+Tab",
-    "Win+Alt+R", "Win+Alt+G", "Win+Alt+PrintScreen", "Shift+Tab", "Ctrl+Alt+Insert",
+    "Alt+Tab",
+    "Alt+F4",
+    "Ctrl+Alt+Delete",
+    "Ctrl+Shift+Escape",
+    "Win+L",
+    "Win+D",
+    "Win+G",
+    "Win+Tab",
+    "Win+Alt+R",
+    "Win+Alt+G",
+    "Win+Alt+PrintScreen",
+    "Shift+Tab",
+    "Ctrl+Alt+Insert",
 ];
 
 fn normalize_key(k: &str) -> Option<String> {

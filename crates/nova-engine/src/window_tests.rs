@@ -9,11 +9,13 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use nova_core::sessions::{ResumeStage, Session, SessionId, SessionProc, SessionTier};
 use nova_core::library::GameId;
+use nova_core::sessions::{ResumeStage, Session, SessionId, SessionProc, SessionTier};
 use nova_restore::platform::*;
 
-use crate::quick_resume::{activation_for_test, externally_thawed, hide_windows, plan_hide, recover_window, still_frozen_by_nova, thaw_leftovers, unhide_windows};
+use crate::quick_resume::{
+    activation_for_test, externally_thawed, hide_windows, plan_hide, recover_window, still_frozen_by_nova, thaw_leftovers, unhide_windows,
+};
 
 #[derive(Default)]
 struct Script {
@@ -161,7 +163,12 @@ fn win(hwnd: isize, pid: u32, visible: bool, iconic: bool) -> WindowInfo {
     WindowInfo { hwnd, pid, visible, iconic, cloaked: false, tool: false, has_title: true, area: 1920 * 1080 }
 }
 
-fn run(script: Script, pids: &[u32], hint: Option<isize>, wait: Duration) -> (crate::quick_resume::WindowOutcome, Vec<ResumeStage>, Scripted) {
+fn run(
+    script: Script,
+    pids: &[u32],
+    hint: Option<isize>,
+    wait: Duration,
+) -> (crate::quick_resume::WindowOutcome, Vec<ResumeStage>, Scripted) {
     let p = Scripted(Mutex::new(script));
     let mut stages = Vec::new();
     let never = AtomicBool::new(false);
@@ -315,11 +322,11 @@ fn game_script() -> Script {
     styles.insert(0x11, WindowStyle { maximized: false, style: 0x14CF_0000, ex_style: 0x100 });
     Script {
         windows: vec![
-            win(0x10, 7, true, false),              // principal
+            win(0x10, 7, true, false),                                   // principal
             WindowInfo { area: 640 * 480, ..win(0x11, 8, true, false) }, // secundaria (proceso hijo)
-            tool(0x12, 7),                          // herramientas: no está en Alt+Tab
-            win(0x13, 7, false, false),             // auxiliar oculta
-            win(0x99, 99, true, false),             // Steam / Discord / otro juego
+            tool(0x12, 7),                                               // herramientas: no está en Alt+Tab
+            win(0x13, 7, false, false),                                  // auxiliar oculta
+            win(0x99, 99, true, false),                                  // Steam / Discord / otro juego
         ],
         hidden_for: usize::MAX,
         styles,
@@ -338,7 +345,10 @@ fn suspended_game_windows_leave_alt_tab_and_only_the_game_is_touched() {
     assert!(still.is_empty());
     let s = p.0.lock().unwrap();
     let vis = |h: isize| s.windows.iter().find(|x| x.hwnd == h).unwrap();
-    assert!(!nova_restore::window::in_task_switcher(vis(0x10)) && !nova_restore::window::in_task_switcher(vis(0x11)), "fuera de Alt+Tab y de la barra de tareas");
+    assert!(
+        !nova_restore::window::in_task_switcher(vis(0x10)) && !nova_restore::window::in_task_switcher(vis(0x11)),
+        "fuera de Alt+Tab y de la barra de tareas"
+    );
     assert!(vis(0x12).visible, "la ventana de herramientas no se toca");
     assert!(vis(0x99).visible, "la ventana de otro programa nunca se oculta");
 }

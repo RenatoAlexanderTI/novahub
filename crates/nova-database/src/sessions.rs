@@ -2,7 +2,7 @@
 
 use nova_core::library::GameId;
 use nova_core::sessions::{
-    Checkpoint, FailureKind, Measurement, ResumeStage, Session, SessionEvent, SessionId, SessionProc, SessionState, SessionTier,
+    Checkpoint, Continuity, FailureKind, Measurement, ResumeStage, Session, SessionEvent, SessionId, SessionProc, SessionState, SessionTier,
 };
 use nova_core::Timestamp;
 use rusqlite::types::Value;
@@ -19,7 +19,8 @@ const COLUMNS: &str = "id, game_id, game_name, install_path, tier, state, failur
     resident_freed_bytes, committed_bytes, checkpoint_path, checkpoint_bytes, checkpoint_hash,
     checkpoint_slot, checkpoint_saved_at, emu_json, pinned, priority, orphaned, vram_bytes,
     gpu_shared_bytes, suspend_ms, resume_ms, deep, private_ws_before, private_ws_after,
-    cpu_time_at_suspend_ms, devices_fp, main_hwnd, window_stage, window_stage_at, hidden_windows_json";
+    cpu_time_at_suspend_ms, devices_fp, main_hwnd, window_stage, window_stage_at, hidden_windows_json,
+    continuity, continuity_at";
 
 impl<'c> SessionRepo<'c> {
     pub(crate) fn new(conn: &'c Connection) -> Self {
@@ -30,26 +31,23 @@ impl<'c> SessionRepo<'c> {
         // Único sin dependencias: tiempo en ns + contador de proceso.
         use std::sync::atomic::{AtomicU64, Ordering};
         static SEQ: AtomicU64 = AtomicU64::new(0);
-        let ns = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
+        let ns = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
         SessionId(format!("s{ns:x}{:x}{:04x}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed) & 0xffff))
     }
 
     /// Todas las sesiones salvo las terminadas, más recientes primero.
     pub fn list(&self) -> DbResult<Vec<Session>> {
-        self.query(&format!(
-            "SELECT {COLUMNS} FROM sessions WHERE state <> 'ENDED'
+        self.query(
+            &format!(
+                "SELECT {COLUMNS} FROM sessions WHERE state <> 'ENDED'
              ORDER BY COALESCE(last_resumed_at, captured_at, launched_at, 0) DESC"
-        ), [])
+            ),
+            [],
+        )
     }
 
     pub fn list_live(&self) -> DbResult<Vec<Session>> {
-        self.query(&format!(
-            "SELECT {COLUMNS} FROM sessions WHERE state IN ({}) ORDER BY launched_at",
-            SessionState::live_sql_list()
-        ), [])
+        self.query(&format!("SELECT {COLUMNS} FROM sessions WHERE state IN ({}) ORDER BY launched_at", SessionState::live_sql_list()), [])
     }
 
     pub fn get(&self, id: &SessionId) -> DbResult<Session> {
@@ -83,7 +81,7 @@ impl<'c> SessionRepo<'c> {
 
     pub fn insert(&self, s: &Session) -> DbResult<()> {
         self.conn.execute(
-            &format!("INSERT INTO sessions ({COLUMNS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35,?36,?37,?38,?39)"),
+            &format!("INSERT INTO sessions ({COLUMNS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35,?36,?37,?38,?39,?40,?41)"),
             params_of(s)?,
         )?;
         self.event(&s.id, None, Some(s.state), s.detail.as_deref(), s.launched_at.unwrap_or_default())?;
@@ -100,7 +98,8 @@ impl<'c> SessionRepo<'c> {
                 checkpoint_saved_at=?22, emu_json=?23, pinned=?24, priority=?25, orphaned=?26, vram_bytes=?27,
                 gpu_shared_bytes=?28, suspend_ms=?29, resume_ms=?30, deep=?31, private_ws_before=?32,
                 private_ws_after=?33, cpu_time_at_suspend_ms=?34, devices_fp=?35, main_hwnd=?36,
-                window_stage=?37, window_stage_at=?38, hidden_windows_json=?39
+                window_stage=?37, window_stage_at=?38, hidden_windows_json=?39, continuity=?40,
+                continuity_at=?41
              WHERE id=?1",
             params_of(s)?,
         )?;
@@ -129,9 +128,8 @@ impl<'c> SessionRepo<'c> {
     }
 
     pub fn events(&self, id: &SessionId) -> DbResult<Vec<SessionEvent>> {
-        let mut st = self.conn.prepare(
-            "SELECT at, from_state, to_state, detail FROM session_events WHERE session_id = ?1 ORDER BY at, id",
-        )?;
+        let mut st =
+            self.conn.prepare("SELECT at, from_state, to_state, detail FROM session_events WHERE session_id = ?1 ORDER BY at, id")?;
         let rows = st.query_map([id.as_str()], |r| {
             Ok(SessionEvent {
                 at: r.get(0)?,
@@ -145,17 +143,13 @@ impl<'c> SessionRepo<'c> {
 
     /// Marca como huérfanas las sesiones de un juego eliminado de la biblioteca.
     pub fn orphan_game(&self, game_id: &GameId) -> DbResult<usize> {
-        Ok(self
-            .conn
-            .execute("UPDATE sessions SET orphaned = 1 WHERE game_id = ?1", [game_id.as_str()])?)
+        Ok(self.conn.execute("UPDATE sessions SET orphaned = 1 WHERE game_id = ?1", [game_id.as_str()])?)
     }
 
     /// Borra sesiones terminadas antes de `before` (con su historial). Devuelve los ids borrados.
     pub fn purge_ended(&self, before: Timestamp) -> DbResult<Vec<SessionId>> {
         let ids: Vec<SessionId> = {
-            let mut st = self.conn.prepare(
-                "SELECT id FROM sessions WHERE state = 'ENDED' AND COALESCE(ended_at, 0) < ?1",
-            )?;
+            let mut st = self.conn.prepare("SELECT id FROM sessions WHERE state = 'ENDED' AND COALESCE(ended_at, 0) < ?1")?;
             let rows = st.query_map([before], |r| r.get::<_, String>(0))?;
             rows.collect::<Result<Vec<_>, _>>()?.into_iter().map(SessionId).collect()
         };
@@ -196,9 +190,9 @@ impl<'c> SessionRepo<'c> {
 
     /// Duraciones medidas (ms) de las últimas `n` operaciones `kind` de un juego, más recientes primero.
     pub fn recent_durations(&self, game: &GameId, kind: &str, n: usize) -> DbResult<Vec<u64>> {
-        let mut st = self.conn.prepare(
-            "SELECT duration_ms FROM qr_measurements WHERE game_id = ?1 AND kind = ?2 ORDER BY at DESC, id DESC LIMIT ?3",
-        )?;
+        let mut st = self
+            .conn
+            .prepare("SELECT duration_ms FROM qr_measurements WHERE game_id = ?1 AND kind = ?2 ORDER BY at DESC, id DESC LIMIT ?3")?;
         let rows = st.query_map(params![game.as_str(), kind, n as i64], |r| r.get::<_, i64>(0))?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?.into_iter().map(|v| v as u64).collect())
     }
@@ -207,11 +201,7 @@ impl<'c> SessionRepo<'c> {
     pub fn peak_commit(&self, game: &GameId) -> DbResult<Option<u64>> {
         Ok(self
             .conn
-            .query_row(
-                "SELECT MAX(commit_bytes) FROM qr_measurements WHERE game_id = ?1",
-                [game.as_str()],
-                |r| r.get::<_, Option<i64>>(0),
-            )?
+            .query_row("SELECT MAX(commit_bytes) FROM qr_measurements WHERE game_id = ?1", [game.as_str()], |r| r.get::<_, Option<i64>>(0))?
             .map(|v| v as u64))
     }
 
@@ -270,6 +260,8 @@ fn params_of(s: &Session) -> DbResult<rusqlite::ParamsFromIter<Vec<Value>>> {
         t(s.window_stage.map(|w| w.key().to_string())),
         i(s.window_stage_at),
         t((!s.hidden_windows.is_empty()).then(|| serde_json::to_string(&s.hidden_windows)).transpose()?),
+        t(s.continuity.map(|c| c.key().to_string())),
+        i(s.continuity_at),
     ];
     Ok(rusqlite::params_from_iter(vals))
 }
@@ -343,6 +335,8 @@ fn row_to_session(r: &Row<'_>) -> rusqlite::Result<DbResult<Session>> {
             },
             _ => Vec::new(),
         },
+        continuity: r.get::<_, Option<String>>(39)?.and_then(|k| Continuity::from_key(&k)),
+        continuity_at: r.get(40)?,
     }))
 }
 

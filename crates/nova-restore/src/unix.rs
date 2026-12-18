@@ -83,7 +83,11 @@ fn signal(id: &ProcId, sig: i32) -> Result<(), OpError> {
             }
             // SAFETY: llamada al sistema sin punteros.
             let rc = unsafe { libc::kill(id.pid as i32, sig) };
-            if rc == 0 { Ok(()) } else { Err(OpError::Failed(std::io::Error::last_os_error().to_string())) }
+            if rc == 0 {
+                Ok(())
+            } else {
+                Err(OpError::Failed(std::io::Error::last_os_error().to_string()))
+            }
         }
     }
 }
@@ -143,11 +147,7 @@ impl ProcessPlatform for ProcfsPlatform {
             .filter_map(|pid| {
                 let (comm, _, ppid, start) = stat_fields(pid)?;
                 let image = fs::read_link(format!("/proc/{pid}/exe")).ok().map(|p| p.display().to_string());
-                let name = image
-                    .as_deref()
-                    .and_then(|i| i.rsplit('/').next())
-                    .map(str::to_string)
-                    .unwrap_or(comm);
+                let name = image.as_deref().and_then(|i| i.rsplit('/').next()).map(str::to_string).unwrap_or(comm);
                 Some(ProcInfo { pid, ppid, name, image, start })
             })
             .collect()

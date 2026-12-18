@@ -2351,6 +2351,7 @@ dependencies = [
  "nova-database",
  "nova-engine",
  "nova-ipc",
+ "nova-memory",
  "nova-providers",
  "nova-storage",
  "serde_json",
@@ -2374,6 +2375,7 @@ version = "0.2.0"
 dependencies = [
  "nova-core",
  "rusqlite",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
@@ -2447,6 +2449,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "widestring",
 ]
 
 [[package]]
@@ -2486,9 +2489,11 @@ dependencies = [
  "nova-database",
  "nova-engine",
  "nova-ipc",
+ "nova-memory",
  "nova-providers",
  "nova-restore",
  "nova-storage",
+ "serde",
  "serde_json",
  "tokio",
 ]

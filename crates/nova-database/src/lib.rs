@@ -6,6 +6,7 @@
 
 pub mod library;
 pub mod migrations;
+pub mod power;
 pub mod sessions;
 pub mod settings;
 
@@ -55,6 +56,10 @@ impl Database {
 
     pub fn library(&self) -> library::LibraryRepo<'_> {
         library::LibraryRepo::new(&self.conn)
+    }
+
+    pub fn power(&self) -> power::PowerRepo<'_> {
+        power::PowerRepo::new(&self.conn)
     }
 
     pub fn sessions(&self) -> sessions::SessionRepo<'_> {

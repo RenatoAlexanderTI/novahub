@@ -32,7 +32,9 @@ fn real_spiderman_pattern_is_accepted_with_exactly_the_two_crs_handler_threads()
         let mut tids: Vec<u32> = pending.iter().map(|p| p.tid).collect();
         tids.sort();
         assert_eq!(tids, vec![16056, 23652], "{}", c.source);
-        assert!(pending.iter().all(|p| p.pid == 4868 && p.wait_reason_name == "Executive" && p.suspend_count == 1 && p.suspend_count_before == 0));
+        assert!(pending
+            .iter()
+            .all(|p| p.pid == 4868 && p.wait_reason_name == "Executive" && p.suspend_count == 1 && p.suspend_count_before == 0));
     }
 }
 

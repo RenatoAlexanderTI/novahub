@@ -11,15 +11,16 @@ import { Toggle } from "../components/ui/Toggle";
 import { NavZone, focusable } from "../nav";
 import { SourceBadge } from "../components/SourceBadge";
 import { LibraryAccounts } from "../components/LibraryAccounts";
+import { HibernateButton } from "../components/HibernateButton";
 import { bytes, relative } from "../lib/format";
 import { HOME_MODULES, setPrefs, setSoundPrefs, usePrefs, type Accent, type Density, type Motion } from "../lib/prefs";
 import { play, preview, type SoundName } from "../lib/sound";
 import { nativePadCount, onPadPresence, onPadState } from "../lib/pad";
 import { NovaError, request, useFullscreen, windowControls } from "../lib/transport";
-import type { Game, HotkeyStatus } from "../lib/types";
+import type { Game, HotkeyStatus, PowerState, ResourceProfile, StartupMode } from "../lib/types";
 import { useStore } from "../state/store";
 
-type SectionId = "general" | "appearance" | "controllers" | "audio" | "quick-resume" | "memory" | "library" | "integrations" | "performance" | "about";
+type SectionId = "general" | "appearance" | "controllers" | "audio" | "quick-resume" | "power" | "memory" | "library" | "integrations" | "performance" | "about";
 
 const SECTIONS: { id: SectionId; label: string }[] = [
   { id: "general", label: "General" },
@@ -27,6 +28,7 @@ const SECTIONS: { id: SectionId; label: string }[] = [
   { id: "controllers", label: "Mandos" },
   { id: "audio", label: "NOVA Sound" },
   { id: "quick-resume", label: "Quick Resume" },
+  { id: "power", label: "Energía y continuidad" },
   { id: "memory", label: "Memoria" },
   { id: "library", label: "Biblioteca y cuentas" },
   { id: "integrations", label: "Integraciones" },
@@ -74,6 +76,7 @@ export function SettingsView({ section }: { section?: string }) {
         {active === "controllers" && <Controllers />}
         {active === "audio" && <Audio />}
         {active === "quick-resume" && <QuickResumeSettings />}
+        {active === "power" && <PowerContinuity />}
         {active === "memory" && <Memory />}
         {active === "library" && <LibraryAccounts />}
         {active === "integrations" && <Integrations />}
@@ -168,11 +171,58 @@ function General() {
           <AlertTriangle size={15} /> {err}
         </p>
       )}
+      <StartupRow />
       <FullscreenRows />
       <Row title="Abrir NOVA con el mando" hint="Configúralo en Ajustes → Mandos.">
         <span className="muted">Ver Mandos</span>
       </Row>
     </>
+  );
+}
+
+/** Inicio con Windows (clave Run del usuario: sin permisos de administrador). */
+function StartupRow() {
+  const { notify } = useStore();
+  const [mode, setMode] = useState<StartupMode | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    request<{ mode: StartupMode }>({ method: "startup_config" })
+      .then((r) => setMode(r.mode))
+      .catch((e) => setErr((e as Error).message));
+  }, []);
+  const change = async (m: StartupMode) => {
+    try {
+      const r = await request<{ mode: StartupMode }>({ method: "startup_set", params: { mode: m } });
+      setMode(r.mode);
+      setErr(null);
+      play("confirm");
+    } catch (e) {
+      play("qr-error");
+      notify((e as Error).message, "error");
+    }
+  };
+  return (
+    <Row
+      title="Iniciar con Windows"
+      hint={
+        err ??
+        "Solo agente: el atajo, el mando y los juegos suspendidos están listos sin abrir ninguna ventana. Bandeja: la interfaz queda en el área de notificación. Se puede desactivar también en Configuración de Windows → Aplicaciones → Inicio."
+      }
+    >
+      {mode && (
+        <Choice<StartupMode>
+          label="Inicio con Windows"
+          value={mode}
+          onChange={change}
+          options={[
+            { v: "OFF", label: "No" },
+            { v: "AGENT", label: "Solo agente" },
+            { v: "TRAY", label: "Bandeja" },
+            { v: "HUB", label: "Abrir NOVA" },
+          ]}
+        />
+      )}
+    </Row>
   );
 }
 
@@ -560,6 +610,15 @@ function QuickResumeSettings() {
   const { qr, refreshQr, notify } = useStore();
   const max = qr?.max_native_suspended ?? 0; // 0 = automático
   const deep = qr?.policy.deep ?? true;
+  const profile: ResourceProfile = qr?.policy.profile ?? "BALANCED";
+  const setProfile = async (p: ResourceProfile) => {
+    try {
+      await request({ method: "qr_set_resource_profile", params: { profile: p } });
+      await refreshQr();
+    } catch (e) {
+      notify((e as Error).message, "error");
+    }
+  };
   const setMax = async (value: number) => {
     try {
       await request({ method: "qr_set_max_suspended", params: { value } });
@@ -590,11 +649,125 @@ function QuickResumeSettings() {
         />
       </Row>
       <Row
+        title="Perfil de recursos"
+        hint={`Margen que NOVA exige antes de suspender otro juego. Equilibrado: 1,5 GB de seguridad. Rendimiento: 3 GB y un 25 % más de reserva para el siguiente juego. Más juegos: 1 GB (nunca menos). Ahora: ${bytes(qr?.policy.safety_margin_bytes ?? 0)} de seguridad. Las reglas de seguridad (anticheat, procesos del sistema) no cambian.`}
+      >
+        <Choice<ResourceProfile>
+          label="Perfil de recursos"
+          value={profile}
+          onChange={setProfile}
+          options={[
+            { v: "BALANCED", label: "Equilibrado" },
+            { v: "PERFORMANCE", label: "Rendimiento" },
+            { v: "CAPACITY", label: "Más juegos" },
+          ]}
+        />
+      </Row>
+      <Row
         title="Suspensión profunda"
         hint="Tras congelar el juego, NOVA pide a Windows que recorte su RAM residente (EmptyWorkingSet). Windows decide si esas páginas pasan a memoria comprimida, a la lista standby o al archivo de paginación. La cifra liberada se mide después; la primera reanudación puede tardar algo más."
       >
         <Toggle label="Suspensión profunda" on={deep} onChange={setDeep} />
       </Row>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------- Energía y continuidad
+
+const SURVIVES: Record<string, string> = { SWITCH: "Cambiar de juego", SLEEP: "Suspensión", HIBERNATE: "Hibernación", SHUTDOWN: "Apagado" };
+const POWER_EVENT: Record<string, string> = {
+  AGENT_STARTED: "NOVA Agent iniciado",
+  SYSTEM_SUSPENDING: "Windows se suspende",
+  SYSTEM_RESUMED: "Windows reanudado",
+  HIBERNATE_REQUESTED: "Hibernación pedida desde NOVA",
+  HIBERNATE_FAILED: "Windows no hibernó",
+  CLOCK_GAP: "Salto del reloj detectado",
+  RECONCILED: "Sesiones comprobadas",
+};
+
+function yesNo(v: boolean | null | undefined, yes: string, no: string) {
+  return v == null ? "no disponible" : v ? yes : no;
+}
+
+function PowerContinuity() {
+  const [p, setP] = useState<PowerState | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const load = useCallback(() => {
+    request<PowerState>({ method: "power_state" })
+      .then((r) => {
+        setP(r);
+        setErr(null);
+      })
+      .catch((e) => setErr((e as Error).message));
+  }, []);
+  useEffect(() => {
+    load();
+    const t = window.setInterval(load, 10_000);
+    return () => window.clearInterval(t);
+  }, [load]);
+  if (err) return <p className="status-line is-bad" role="alert"><AlertTriangle size={15} /> {err}</p>;
+  if (!p) return <p className="muted">Consultando a NOVA Agent…</p>;
+  const caps = p.capabilities;
+  const facts: [string, string][] = [
+    ["Juegos suspendidos en memoria", String(p.suspended_in_memory)],
+    ["Estados guardados (emuladores)", String(p.checkpoints)],
+    ["Hibernación de Windows", yesNo(caps.hibernate_enabled, "Activada", "Desactivada")],
+    ["Inicio rápido de Windows", yesNo(caps.fast_startup, "Activado", "Desactivado")],
+    [
+      "Última comprobación",
+      p.last_recovery
+        ? `${relative(p.last_recovery.at)} · ${p.last_recovery.preserved} conservadas, ${p.last_recovery.lost} perdidas`
+        : "sin comprobaciones en esta ejecución",
+    ],
+  ];
+  return (
+    <>
+      <p className="settings__lede">
+        Los juegos suspendidos en memoria sobreviven a la suspensión y a la hibernación de Windows: el proceso sigue siendo el mismo y NOVA lo comprueba al volver. Apagar o reiniciar cierra los juegos nativos, también con Inicio rápido; solo los emuladores con estados guardados verificados vuelven tras un apagado.
+      </p>
+      {caps.fast_startup && (
+        <p className="status-line is-bad">
+          <AlertTriangle size={15} /> Inicio rápido está activado: «Apagar» cierra la sesión de Windows y los juegos suspendidos se pierden. Para conservarlos usa «Hibernar» o «Suspender».
+        </p>
+      )}
+      <dl className="facts">
+        {facts.map(([k, v]) => (
+          <div key={k}>
+            <dt>{k}</dt>
+            <dd className="num">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      <SettingsGroup title="Hibernar desde NOVA">
+        <Row
+          title="Hibernar el equipo"
+          hint={
+            p.hibernate?.available
+              ? "Windows guarda la memoria en el disco y apaga el equipo. Al encenderlo, los juegos suspendidos y los abiertos siguen donde estaban; NOVA lo comprueba al volver. Es la forma de «apagar» sin perder Quick Resume."
+              : p.hibernate?.reason ?? "No disponible."
+          }
+        >
+          {p.hibernate?.available ? <HibernateButton focusKey="power:hibernate" /> : <span className="muted">No disponible</span>}
+        </Row>
+      </SettingsGroup>
+      <SettingsGroup title="Qué sobrevive a qué">
+        {p.tiers.map((t) => (
+          <Row key={t.tier} title={`${t.tier} · ${t.label}`} hint={t.note}>
+            <span className={t.survives.length ? "" : "muted"}>{t.survives.length ? t.survives.map((x) => SURVIVES[x] ?? x).join(" · ") : "Nada"}</span>
+          </Row>
+        ))}
+      </SettingsGroup>
+      {p.events.length > 0 && (
+        <SettingsGroup title="Diario de energía">
+          {p.events.map((e) => (
+            <Row key={e.id} title={POWER_EVENT[e.kind] ?? e.kind} hint={e.kind === "RECONCILED" && e.detail ? `${String(e.detail.preserved ?? 0)} conservadas · ${String(e.detail.lost ?? 0)} perdidas` : undefined}>
+              <span className="muted num">{relative(e.at)}</span>
+            </Row>
+          ))}
+        </SettingsGroup>
+      )}
+      <Button variant="glass" onClick={load} icon={<RefreshCw size={16} />}>Actualizar</Button>
     </>
   );
 }

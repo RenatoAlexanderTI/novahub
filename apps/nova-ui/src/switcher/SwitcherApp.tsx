@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Gamepad2, HardDrive, Keyboard, LayoutGrid, Loader2, MemoryStick } from "lucide-react";
+import { AlertTriangle, Gamepad2, HardDrive, Keyboard, LayoutGrid, Loader2, MemoryStick, Moon, Volume1, Volume2, VolumeX } from "lucide-react";
 
 import { Cover, wideArt } from "../components/Cover";
 import { SessionChip } from "../components/SessionChip";
@@ -12,7 +12,8 @@ import { BUSY, TIER_LABEL, visibleState } from "../lib/sessions";
 import { BACKGROUND_MSG, bringToFront, outcomeOf } from "../lib/focus";
 import { motionAllowed } from "../lib/prefs";
 import { NovaError, artUrl, isTauri, onAgentEvent, onNativeReady, request, shell } from "../lib/transport";
-import type { CloseCandidate, Game, QuickResumeState, Session } from "../lib/types";
+import { hibernateNow, hibernatePrompt } from "../lib/hibernate";
+import type { CloseCandidate, Game, PowerState, QuickResumeState, Session, VolumeState } from "../lib/types";
 import { sound } from "./sound";
 
 /** Un elemento del Switcher: una sesión (con o sin juego en la biblioteca) o un juego. */
@@ -43,6 +44,8 @@ export function SwitcherApp() {
   const [epoch, setEpoch] = useState(0);
   const [games, setGames] = useState<Game[]>([]);
   const [qr, setQr] = useState<QuickResumeState | null>(null);
+  /** ¿Se puede hibernar desde el Switcher? (según NOVA Agent; sin agente, no se ofrece). */
+  const [canHibernate, setCanHibernate] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
@@ -52,6 +55,10 @@ export function SwitcherApp() {
   const [launching, setLaunching] = useState<{ item: Item; from: DOMRect | null; verb: string } | null>(null);
   const firstRef = useRef<HTMLButtonElement | null>(null);
   const closingRef = useRef(false);
+  /** Volumen del sistema (OSD): visible un momento tras cada cambio. */
+  const [volume, setVolume] = useState<VolumeState | null>(null);
+  const [volumeShownAt, setVolumeShownAt] = useState(0);
+  const [volumeError, setVolumeError] = useState<string | null>(null);
 
   useSpatialNav();
   useInputModality();
@@ -65,6 +72,9 @@ export function SwitcherApp() {
       setGames(g);
       setQr(s);
       setError(null);
+      request<PowerState>({ method: "power_state" })
+        .then((p) => setCanHibernate(p.hibernate?.available === true))
+        .catch(() => setCanHibernate(false));
     } catch (e) {
       setError(e instanceof NovaError ? e.message : String(e));
     }
@@ -123,6 +133,10 @@ export function SwitcherApp() {
     offs.push(
       onAgentEvent((ev) => {
         if (ev.kind === "session_changed" || ev.kind === "library_changed") load();
+        if (ev.kind === "volume_changed") {
+          setVolume({ level: ev.level, muted: ev.muted });
+          setVolumeShownAt(Date.now());
+        }
       }),
     );
     load();
@@ -353,6 +367,70 @@ export function SwitcherApp() {
     };
   }, [open, confirm, secondary, focused, backToGame, goHome]);
 
+  // Volumen del sistema: LT/RT (o − / + en el teclado) bajan/suben un 5 %; M silencia.
+  // Lo cambia NOVA Agent con Core Audio (el mismo volumen que las teclas de Windows).
+  const changeVolume = useCallback(async (params: { delta?: number; muted?: boolean }) => {
+    try {
+      const v = await request<VolumeState>({ method: "volume_set", params });
+      setVolume(v);
+      setVolumeShownAt(Date.now());
+      setVolumeError(null);
+    } catch (e) {
+      setVolumeError(e instanceof NovaError ? e.message : String(e));
+      setVolumeShownAt(Date.now());
+    }
+  }, []);
+  useEffect(() => {
+    if (!open) return;
+    const onPage = (e: Event) => {
+      if (confirm) return;
+      const dir = (e as CustomEvent<number>).detail;
+      void changeVolume({ delta: dir > 0 ? 0.05 : -0.05 });
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (confirm || e.target instanceof HTMLInputElement) return;
+      if (e.key === "-" || e.key === "+" || e.key === "=") {
+        e.preventDefault();
+        void changeVolume({ delta: e.key === "-" ? -0.05 : 0.05 });
+      } else if (e.key === "m" || e.key === "M") {
+        void changeVolume({ muted: !(volume?.muted ?? false) });
+      }
+    };
+    window.addEventListener("nova-page", onPage);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("nova-page", onPage);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open, confirm, changeVolume, volume?.muted]);
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!volumeShownAt) return;
+    const t = window.setTimeout(() => setTick((n) => n + 1), 1600);
+    return () => window.clearTimeout(t);
+  }, [volumeShownAt]);
+  const volumeVisible = volumeShownAt > 0 && Date.now() - volumeShownAt < 1500;
+
+  /** Hibernar: el agente explica qué se conserva; solo con «Hibernar» confirmado se hace. */
+  const askHibernate = useCallback(async () => {
+    const r = await hibernatePrompt();
+    if (!r.ok) {
+      setError(r.message);
+      return;
+    }
+    setConfirm({
+      title: "¿Hibernar el equipo?",
+      body: `${r.message} Apagar o reiniciar en lugar de hibernar cerraría los juegos suspendidos.`,
+      accept: "Hibernar",
+      run: async () => {
+        await hibernateNow();
+        setBusy("Hibernando…");
+        // Si Windows se negara, el agente lo anota en el diario; el aviso no se queda colgado.
+        window.setTimeout(() => setBusy(null), 5000);
+      },
+    });
+  }, []);
+
   const onBack = useCallback(() => (confirm ? setConfirm(null) : backToGame()), [confirm, backToGame]);
   useGamepad(onBack);
 
@@ -485,6 +563,7 @@ export function SwitcherApp() {
 
       </main>
 
+      {volumeVisible && <VolumeOsd v={volume} error={volumeError} />}
       <div className="sw-detail-slot">{focused?.session && focused !== nowItem ? <FocusDetail s={focused.session} /> : <div className="sw-detail" />}</div>
 
       <footer className="sw__legend">
@@ -496,6 +575,12 @@ export function SwitcherApp() {
         {focused?.session && <SecondaryHint s={focused.session} />}
         <Hint k="Esc" pad="B" label={active ? "Volver al juego" : "Salir"} />
         <Hint k="Inicio" pad="View" label="NOVA" />
+        <Hint k="− / +" pad="LT" label={<><span className="only-pad">/ RT </span>Volumen</>} />
+        {canHibernate && (
+          <button className="sw__open-main sw__hibernate" onClick={askHibernate} {...focusable("button", "sw:hibernate")}>
+            <Moon size={16} aria-hidden /> Hibernar
+          </button>
+        )}
         <button className="sw__open-main" onClick={goHome} {...focusable("button", "sw:home")}>
           Ir a NOVA
         </button>
@@ -609,7 +694,37 @@ function forceClose(s: Session, reload: () => void, setBusy: (b: string | null) 
   };
 }
 
-function Hint({ k, pad, label }: { k: string; pad: string; label: string }) {
+const CONTINUITY_LABEL: Record<string, string> = {
+  SYSTEM_SUSPENDED: "Windows se suspendió con este juego en pausa",
+  PRESERVED: "Conservado tras la suspensión o hibernación de Windows (mismo proceso, verificado)",
+  LOST: "Se perdió con el apagado o el reinicio de Windows",
+  RECOVERY_FAILED: "No se pudo comprobar al volver de la suspensión",
+};
+
+/** Indicador de volumen (OSD) del Switcher. */
+function VolumeOsd({ v, error }: { v: VolumeState | null; error: string | null }) {
+  if (error) {
+    return (
+      <div className="sw-osd sw-osd--error" role="status">
+        <AlertTriangle size={18} /> {error}
+      </div>
+    );
+  }
+  if (!v) return null;
+  const pct = Math.round(v.level * 100);
+  const Icon = v.muted || pct === 0 ? VolumeX : pct < 50 ? Volume1 : Volume2;
+  return (
+    <div className="sw-osd" role="status" aria-live="polite" aria-label={v.muted ? "Silenciado" : `Volumen ${pct} %`}>
+      <Icon size={20} />
+      <span className="sw-osd__bar" aria-hidden>
+        <span className="sw-osd__fill" style={{ width: `${v.muted ? 0 : pct}%` }} />
+      </span>
+      <span className="sw-osd__value num">{v.muted ? "Silencio" : `${pct}`}</span>
+    </div>
+  );
+}
+
+function Hint({ k, pad, label }: { k: string; pad: string; label: React.ReactNode }) {
   return <PadHint b={pad} k={k} label={label} />;
 }
 
@@ -631,9 +746,10 @@ function FocusDetail({ s }: { s: Session }) {
       <p className="sw-detail__tier">
         {s.tier === "QRE" ? <HardDrive size={14} /> : <MemoryStick size={14} />}
         {TIER_LABEL[s.tier]}
-        {s.tier === "QR1" && " · se pierde al reiniciar Windows"}
-        {s.tier === "QRE" && " · sobrevive a reinicios"}
+        {s.tier === "QR1" && " · sobrevive a la suspensión y la hibernación; no a apagar ni reiniciar"}
+        {s.tier === "QRE" && " · sobrevive también a apagar y reiniciar"}
       </p>
+      {s.continuity && CONTINUITY_LABEL[s.continuity] && <p className={`sw-detail__continuity is-${s.continuity.toLowerCase()}`}>{CONTINUITY_LABEL[s.continuity]}</p>}
       {facts.length > 0 && <p className="sw-detail__facts">{facts.join(" · ")}</p>}
       {(s.recover_note || s.detail) && <p className="sw-detail__note">{s.recover_note ?? s.detail}</p>}
     </aside>

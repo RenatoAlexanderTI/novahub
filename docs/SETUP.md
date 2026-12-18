@@ -60,8 +60,47 @@ npm run tauri:build      # incluye nova-agent.exe como sidecar (tauri.bundle.con
 ## 3. Pruebas
 
 ```powershell
+cargo fmt --all --check
+cargo clippy --workspace -- -D warnings
 cargo test --workspace
 cd apps\nova-ui; npm run build
+```
+
+Las mismas comprobaciones corren en la CI (`.github/workflows/ci.yml`), más el clippy del código de
+Windows desde Linux (`--cfg nova_check_windows` y destino `x86_64-pc-windows-gnu`) y la prueba real
+de RetroArch.
+
+### Quick Resume con procesos reales
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\verify-qr.ps1
+```
+
+### Continuidad ante suspensión, hibernación y apagado (QR-S)
+
+En dos fases, con un cambio de energía real entre medias (usa `nova-testgame`, nunca un juego):
+
+```powershell
+cargo build -p nova-qr-lab
+powershell -ExecutionPolicy Bypass -File scripts\verify-power.ps1 -Phase prepare -Scenario hibernate
+# hibernar (o -Trigger para que lo haga el script, con confirmación) y volver a iniciar sesión
+powershell -ExecutionPolicy Bypass -File scripts\verify-power.ps1 -Phase verify -Scenario hibernate
+```
+
+Escenarios: `sleep`, `hibernate` (se espera «conservado»), `shutdown` (Inicio rápido), `full`,
+`restart` (se espera «perdido»). Informe en `scripts\verify-power.log`.
+
+Botón «Hibernar» de NOVA (Quick Resume, Switcher o Ajustes → Energía y continuidad): solo aparece si
+Windows permite hibernar. Si está desactivada, actívala una vez en una consola de administrador con
+`powercfg /hibernate on`. Para probarlo, suspende `nova-testgame` desde NOVA, pulsa «Hibernar»,
+confirma, enciende el equipo y comprueba en Ajustes que el diario muestra «Hibernación pedida desde
+NOVA» y la sesión como conservada.
+
+### Interfaz de extremo a extremo (modo navegador, agente real)
+
+```powershell
+cd apps\nova-ui; npm run dev:browser      # en otra terminal
+$env:NODE_PATH = (npm root -g); node scripts\e2e-browser.mjs   # Playwright global: npm i -g playwright
 ```
 
 ## 4. Variables útiles
@@ -75,4 +114,5 @@ cd apps\nova-ui; npm run build
 | `NOVA_AGENT_PATH` | Ruta explícita de `nova-agent.exe` |
 | `NOVA_DEVBRIDGE_ADDR` | Dirección del puente (por defecto `127.0.0.1:5174`; solo loopback) |
 
-`nova-agent --stay` desactiva el cierre por inactividad.
+`nova-agent --stay` desactiva el cierre por inactividad. `nova-hub --tray` arranca la interfaz solo
+en la bandeja (lo usa «Iniciar con Windows → Bandeja»).

@@ -11,9 +11,11 @@
 //! ```
 
 pub mod agent_process;
+#[cfg(windows)]
+mod pipe_security;
 pub mod protocol;
 pub mod transport;
 
-pub use protocol::*;
 pub use agent_process::AgentSupervisor;
+pub use protocol::*;
 pub use transport::{bind, IpcClient, IpcError, ServerConn};

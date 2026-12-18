@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, CircleDashed, History, Lock, RotateCcw, ShieldAlert } from "lucide-react";
 
 import { focusable } from "../nav";
+import { Toggle } from "./ui/Toggle";
 import { request } from "../lib/transport";
 import type { QrAttempt, QrAttemptOutcome, QrCompatStatus, QrGameCompat } from "../lib/types";
 import { useStore } from "../state/store";
@@ -88,6 +89,11 @@ export function QrCompatPanel({ gameId, refreshKey }: { gameId: string; refreshK
     }
   };
 
+  const setNever = async (never: boolean) => {
+    const r = await run(() => request({ method: "qr_set_never", params: { game_id: gameId, never } }));
+    if (r) void load();
+  };
+
   return (
     <div className={`qrc qrc--${tone}`}>
       <p className="qrc__status">
@@ -148,6 +154,13 @@ export function QrCompatPanel({ gameId, refreshKey }: { gameId: string; refreshK
           )}
         </details>
       )}
+      <div className="setting">
+        <div className="setting__text">
+          <span className="setting__title">No suspender nunca este juego</span>
+          <span className="setting__hint">NOVA lo seguirá (tiempo de juego, cambio de juego), pero lo cerrarás tú: nunca lo congela.</span>
+        </div>
+        <Toggle label="No suspender nunca este juego" on={data.never ?? false} onChange={setNever} />
+      </div>
       {canReevaluate && (
         <button className="btn btn--sm btn--quiet" onClick={reevaluate} {...focusable("button", `qrc:reeval:${gameId}`)}>
           <RotateCcw size={15} /> Volver a evaluar la compatibilidad

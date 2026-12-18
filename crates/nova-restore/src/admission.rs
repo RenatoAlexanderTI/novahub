@@ -27,6 +27,53 @@ pub const MAX_TREND_MARGIN: u64 = 2 * 1024 * 1024 * 1024;
 /// Minutos de tendencia que se reservan.
 pub const TREND_MINUTES: i64 = 2;
 
+/// Perfil de recursos elegido por el usuario: cuánto margen se exige antes de suspender otro juego.
+/// No cambia las reglas de seguridad (anticheat, procesos del sistema, RAM < 5 %): solo el margen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, serde::Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ResourceProfile {
+    /// Margen de seguridad de 1,5 GB y la reserva medida del siguiente juego.
+    #[default]
+    Balanced,
+    /// Prioriza el juego activo: 3 GB de seguridad y un 25 % más de reserva.
+    Performance,
+    /// Más juegos suspendidos: 1 GB de seguridad (nunca menos) y la reserva medida.
+    Capacity,
+}
+
+impl ResourceProfile {
+    pub fn from_key(k: &str) -> Option<Self> {
+        match k {
+            "BALANCED" => Some(Self::Balanced),
+            "PERFORMANCE" => Some(Self::Performance),
+            "CAPACITY" => Some(Self::Capacity),
+            _ => None,
+        }
+    }
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Balanced => "BALANCED",
+            Self::Performance => "PERFORMANCE",
+            Self::Capacity => "CAPACITY",
+        }
+    }
+    /// Margen de memoria comprometida que siempre se deja libre.
+    pub fn safety_margin(self) -> u64 {
+        match self {
+            Self::Balanced => MIN_COMMIT_HEADROOM,
+            Self::Performance => 3 * 1024 * 1024 * 1024,
+            Self::Capacity => 1024 * 1024 * 1024,
+        }
+    }
+    /// Reserva para el siguiente juego, ajustada al perfil.
+    pub fn launch_reserve(self, measured: u64) -> u64 {
+        match self {
+            Self::Performance => measured.saturating_add(measured / 4),
+            _ => measured,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Capacity {
@@ -78,6 +125,7 @@ pub struct AdmissionInput {
     /// Variación reciente del commit del sistema (bytes por minuto; negativo = bajando).
     pub trend_per_min: Option<i64>,
     pub suspended: Vec<SuspendedLoad>,
+    pub profile: ResourceProfile,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -125,7 +173,9 @@ pub fn assess(i: &AdmissionInput) -> Admission {
         Some(t) if t > 0 => (t as u64).saturating_mul(TREND_MINUTES as u64).min(MAX_TREND_MARGIN),
         _ => 0,
     };
-    let need = MIN_COMMIT_HEADROOM + i.launch_reserve + trend_margin;
+    let safety = i.profile.safety_margin();
+    let reserve = i.profile.launch_reserve(i.launch_reserve);
+    let need = safety + reserve + trend_margin;
     let ram_pct = i.ram_available.zip(i.ram_total).filter(|(_, t)| *t > 0).map(|(a, t)| a * 100 / t);
     let headroom = i.commit_used.zip(i.commit_limit).filter(|(_, l)| *l > 0).map(|(u, l)| l.saturating_sub(u));
     let potential = headroom.map(|h| h + i.commit_growth.unwrap_or(0));
@@ -150,7 +200,9 @@ pub fn assess(i: &AdmissionInput) -> Admission {
     }
     let Some(h) = headroom else {
         reasons.push(match ram_pct {
-            Some(_) => "La memoria comprometida no se puede medir o el sistema no impone su límite: la decisión se basa solo en la RAM.".into(),
+            Some(_) => {
+                "La memoria comprometida no se puede medir o el sistema no impone su límite: la decisión se basa solo en la RAM.".into()
+            }
             None => "No se pudo medir la memoria del sistema.".into(),
         });
         out.reasons = reasons;
@@ -163,9 +215,9 @@ pub fn assess(i: &AdmissionInput) -> Admission {
         "quedan {} de memoria comprometida y hacen falta {} ({} para el siguiente juego, {}; {} de seguridad)",
         gb(h),
         gb(need),
-        gb(i.launch_reserve),
+        gb(reserve),
         i.reserve_basis,
-        gb(MIN_COMMIT_HEADROOM)
+        gb(safety)
     );
     let pot = potential.unwrap_or(h);
     out.capacity = if h >= need + need / 2 && ram_pct.is_none_or(|p| p >= 15) {
@@ -212,19 +264,29 @@ mod tests {
             trend_per_min: None,
             suspended: vec![
                 SuspendedLoad { session_id: "a".into(), game_name: "Viejo".into(), commit: Some(GB), captured_at: 10 },
-                SuspendedLoad {
-                    session_id: "b".into(),
-                    game_name: "Grande".into(),
-                    commit: Some(5 * GB),
-                    captured_at: 20,
-                },
-                SuspendedLoad {
-                    session_id: "c".into(),
-                    game_name: "Nuevo".into(),
-                    commit: Some(8 * GB),
-                    captured_at: 30,
-                },
+                SuspendedLoad { session_id: "b".into(), game_name: "Grande".into(), commit: Some(5 * GB), captured_at: 20 },
+                SuspendedLoad { session_id: "c".into(), game_name: "Nuevo".into(), commit: Some(8 * GB), captured_at: 30 },
             ],
+            profile: ResourceProfile::Balanced,
+        }
+    }
+
+    #[test]
+    fn resource_profile_changes_the_required_margin_only() {
+        // 6 GB libres: equilibrado exige 4,5 GB (ajustado), rendimiento 6,75 GB (no cabe) y
+        // capacidad 4 GB (suficiente).
+        let at = |profile| assess(&AdmissionInput { commit_used: Some(18 * GB), profile, ..base() });
+        assert_eq!(at(ResourceProfile::Balanced).capacity, Capacity::Tight);
+        let perf = at(ResourceProfile::Performance);
+        assert_eq!(perf.capacity, Capacity::Insufficient);
+        assert_eq!(perf.need, 3 * GB + 3 * GB + 3 * GB / 4);
+        assert!(perf.candidate.is_some(), "propone qué cerrar, nunca cierra");
+        assert_eq!(at(ResourceProfile::Capacity).capacity, Capacity::Sufficient);
+        // La regla de RAM crítica no depende del perfil.
+        let low_ram = assess(&AdmissionInput { ram_available: Some(GB / 2), profile: ResourceProfile::Capacity, ..base() });
+        assert_eq!(low_ram.capacity, Capacity::Insufficient);
+        for p in [ResourceProfile::Balanced, ResourceProfile::Performance, ResourceProfile::Capacity] {
+            assert_eq!(ResourceProfile::from_key(p.key()), Some(p));
         }
     }
 

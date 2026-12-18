@@ -70,12 +70,7 @@ async fn scan_persists_and_detects_anticheat() {
     assert_eq!(cs["install_state"], "NOT_INSTALLED");
 
     // Persistencia: un motor nuevo sobre la misma carpeta ve lo mismo.
-    e.handle(Request::GameUpdate {
-        id: pid.clone(),
-        patch: GamePatchDto { favorite: Some(true), ..Default::default() },
-    })
-    .await
-    .unwrap();
+    e.handle(Request::GameUpdate { id: pid.clone(), patch: GamePatchDto { favorite: Some(true), ..Default::default() } }).await.unwrap();
     drop(e);
     let e2 = engine(&t.path().join("data"), &steam);
     let g = e2.handle(Request::GameGet { id: pid }).await.unwrap();
@@ -96,9 +91,7 @@ async fn custom_games_add_edit_remove() {
 
     // Ruta inválida → error legible, nada guardado.
     let bad = e
-        .handle(Request::CustomAdd {
-            input: CustomGameInput { name: "X".into(), target: "/nope.exe".into(), ..Default::default() },
-        })
+        .handle(Request::CustomAdd { input: CustomGameInput { name: "X".into(), target: "/nope.exe".into(), ..Default::default() } })
         .await
         .unwrap_err();
     assert_eq!(bad.code, "INVALID_INPUT");

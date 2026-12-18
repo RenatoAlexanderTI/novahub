@@ -212,17 +212,9 @@ pub enum LaunchSpec {
     /// Protocolo de un launcher (`steam://rungameid/…`).
     Uri { uri: String },
     /// Ejecutable directo.
-    Executable {
-        path: String,
-        args: Vec<String>,
-        working_dir: Option<String>,
-    },
+    Executable { path: String, args: Vec<String>, working_dir: Option<String> },
     /// Script BAT/CMD aceptado explícitamente por el usuario.
-    Script {
-        path: String,
-        args: Vec<String>,
-        working_dir: Option<String>,
-    },
+    Script { path: String, args: Vec<String>, working_dir: Option<String> },
     /// Acceso directo `.lnk`, abierto por el shell de Windows.
     Shortcut { path: String },
 }

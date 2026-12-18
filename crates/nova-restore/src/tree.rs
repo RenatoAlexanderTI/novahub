@@ -13,25 +13,83 @@ use crate::platform::{ProcId, ProcInfo};
 
 /// Procesos que no forman parte de un juego aunque cuelguen de él o estén en su carpeta.
 const EXCLUDED: &[&str] = &[
-    "steam.exe", "steamwebhelper.exe", "steamservice.exe", "gameoverlayui.exe", "gameoverlayui64.exe",
-    "epicgameslauncher.exe", "epicwebhelper.exe", "galaxyclient.exe", "battle.net.exe", "agent.exe",
-    "upc.exe", "uplaywebcore.exe", "eadesktop.exe", "ealauncher.exe", "riotclientservices.exe",
-    "launcher.exe", "socialclubhelper.exe", "explorer.exe", "conhost.exe", "cmd.exe", "powershell.exe",
-    "pwsh.exe", "svchost.exe", "dwm.exe", "csrss.exe", "winlogon.exe", "services.exe", "lsass.exe",
-    "nova-agent.exe", "nova-hub.exe", "nova-devbridge.exe", "werfault.exe",
+    "steam.exe",
+    "steamwebhelper.exe",
+    "steamservice.exe",
+    "gameoverlayui.exe",
+    "gameoverlayui64.exe",
+    "epicgameslauncher.exe",
+    "epicwebhelper.exe",
+    "galaxyclient.exe",
+    "battle.net.exe",
+    "agent.exe",
+    "upc.exe",
+    "uplaywebcore.exe",
+    "eadesktop.exe",
+    "ealauncher.exe",
+    "riotclientservices.exe",
+    "launcher.exe",
+    "socialclubhelper.exe",
+    "explorer.exe",
+    "conhost.exe",
+    "cmd.exe",
+    "powershell.exe",
+    "pwsh.exe",
+    "svchost.exe",
+    "dwm.exe",
+    "csrss.exe",
+    "winlogon.exe",
+    "services.exe",
+    "lsass.exe",
+    "nova-agent.exe",
+    "nova-hub.exe",
+    "nova-devbridge.exe",
+    "werfault.exe",
     // Linux (desarrollo)
-    "nova-agent", "nova-hub", "nova-devbridge", "bash", "sh", "systemd", "init",
+    "nova-agent",
+    "nova-hub",
+    "nova-devbridge",
+    "bash",
+    "sh",
+    "systemd",
+    "init",
 ];
 
 /// Procesos esenciales de Windows que NOVA no suspende nunca, aunque algo los asocie al juego
 /// (defensa en profundidad: `game_tree` ya los excluye).
 const CRITICAL: &[&str] = &[
-    "system", "registry", "memory compression", "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe",
-    "services.exe", "lsass.exe", "lsaiso.exe", "svchost.exe", "dwm.exe", "explorer.exe", "fontdrvhost.exe",
-    "sihost.exe", "ctfmon.exe", "audiodg.exe", "spoolsv.exe", "taskhostw.exe", "runtimebroker.exe",
-    "searchhost.exe", "startmenuexperiencehost.exe", "shellexperiencehost.exe", "textinputhost.exe",
-    "msmpeng.exe", "securityhealthservice.exe", "wudfhost.exe", "dllhost.exe", "gamebar.exe",
-    "gamebarftserver.exe", "gameinputsvc.exe", "xboxgamebarwidgets.exe",
+    "system",
+    "registry",
+    "memory compression",
+    "smss.exe",
+    "csrss.exe",
+    "wininit.exe",
+    "winlogon.exe",
+    "services.exe",
+    "lsass.exe",
+    "lsaiso.exe",
+    "svchost.exe",
+    "dwm.exe",
+    "explorer.exe",
+    "fontdrvhost.exe",
+    "sihost.exe",
+    "ctfmon.exe",
+    "audiodg.exe",
+    "spoolsv.exe",
+    "taskhostw.exe",
+    "runtimebroker.exe",
+    "searchhost.exe",
+    "startmenuexperiencehost.exe",
+    "shellexperiencehost.exe",
+    "textinputhost.exe",
+    "msmpeng.exe",
+    "securityhealthservice.exe",
+    "wudfhost.exe",
+    "dllhost.exe",
+    "gamebar.exe",
+    "gamebarftserver.exe",
+    "gameinputsvc.exe",
+    "xboxgamebarwidgets.exe",
 ];
 
 /// ¿Es un proceso esencial del sistema?
@@ -62,9 +120,24 @@ pub fn is_under(image: &str, dir: &str) -> bool {
 /// Carpetas compartidas por muchos programas: buscar el juego por carpeta ahí capturaría procesos
 /// ajenos, así que solo se usa el proceso raíz.
 const SHARED_DIRS: &[&str] = &[
-    "windows", "windows/system32", "windows/syswow64", "program files", "program files (x86)",
-    "programdata", "users", "steamapps/common", "usr", "usr/bin", "usr/local/bin", "usr/lib", "bin",
-    "sbin", "opt", "home", "tmp", "games",
+    "windows",
+    "windows/system32",
+    "windows/syswow64",
+    "program files",
+    "program files (x86)",
+    "programdata",
+    "users",
+    "steamapps/common",
+    "usr",
+    "usr/bin",
+    "usr/local/bin",
+    "usr/lib",
+    "bin",
+    "sbin",
+    "opt",
+    "home",
+    "tmp",
+    "games",
 ];
 
 /// ¿Identifica `dir` a un solo programa? (`D:/Juegos/Hades` sí; `C:/Windows/System32` o `/usr/bin` no).
@@ -177,10 +250,21 @@ mod tests {
 
     #[test]
     fn shared_folders_are_not_game_folders() {
-        for d in [r"C:\Windows\System32", "C:/", "/usr/bin", "/bin", r"C:\Program Files", r"C:\Users\ana", "/home/ana", r"D:\SteamLibrary\steamapps\common"] {
+        for d in [
+            r"C:\Windows\System32",
+            "C:/",
+            "/usr/bin",
+            "/bin",
+            r"C:\Program Files",
+            r"C:\Users\ana",
+            "/home/ana",
+            r"D:\SteamLibrary\steamapps\common",
+        ] {
             assert!(!folder_is_specific(d), "{d}");
         }
-        for d in [r"D:\SteamLibrary\steamapps\common\Hades", r"C:\Program Files\Hades", r"D:\Hades", "/opt/game", r"C:\Users\ana\Games\Celeste"] {
+        for d in
+            [r"D:\SteamLibrary\steamapps\common\Hades", r"C:\Program Files\Hades", r"D:\Hades", "/opt/game", r"C:\Users\ana\Games\Celeste"]
+        {
             assert!(folder_is_specific(d), "{d}");
         }
     }

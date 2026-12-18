@@ -9,12 +9,11 @@ use std::time::Duration;
 
 mod foreground;
 mod pad;
+mod tray;
 
 use nova_core::library::ArtworkKind;
 use nova_ipc::{AgentSupervisor, IpcClient, IpcError, Request};
 use serde_json::{json, Value};
-use tauri::menu::{Menu, MenuItem};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tokio::sync::Mutex;
 
@@ -57,6 +56,10 @@ impl AgentLink {
         }
     }
 
+    async fn is_connected(&self) -> bool {
+        self.client.lock().await.is_some()
+    }
+
     fn last_error(&self) -> Option<String> {
         self.last_error.lock().ok().and_then(|g| g.clone())
     }
@@ -95,21 +98,24 @@ impl AgentLink {
 fn error_json(e: IpcError) -> Value {
     match e {
         IpcError::Api(api) => json!(api),
+        IpcError::ProtocolMismatch { agent, client } => json!({
+            "code": "PROTOCOL_MISMATCH",
+            "message": format!(
+                "NOVA Agent en ejecución es de otra versión (protocolo {agent}; esta interfaz usa el {client}) y tiene juegos activos. Ciérralos o reanúdalos y vuelve a abrir NOVA para actualizar el agente."
+            ),
+        }),
         other => json!({ "code": "AGENT_UNAVAILABLE", "message": other.to_string() }),
     }
 }
 
 #[tauri::command]
 async fn nova_request(link: tauri::State<'_, AgentLink>, request: Value) -> Result<Value, Value> {
-    let req: Request = serde_json::from_value(request)
-        .map_err(|e| json!({ "code": "BAD_REQUEST", "message": e.to_string() }))?;
+    let req: Request = serde_json::from_value(request).map_err(|e| json!({ "code": "BAD_REQUEST", "message": e.to_string() }))?;
     // Peticiones que terminan con un juego en primer plano: esta interfaz acaba de recibir la
     // pulsación del usuario, así que es quien tiene el derecho de primer plano. Se lo cede al
     // agente y, si el agente aun así no lo consigue, activa ella la ventana (foreground.rs).
-    let wants_foreground = matches!(
-        req,
-        Request::SessionResume { .. } | Request::SwitchTo { .. } | Request::GameLaunch { .. } | Request::SessionFocus { .. }
-    );
+    let wants_foreground =
+        matches!(req, Request::SessionResume { .. } | Request::SwitchTo { .. } | Request::GameLaunch { .. } | Request::SessionFocus { .. });
     if wants_foreground {
         if let Some(pid) = link.agent_pid().await {
             foreground::allow_for(pid);
@@ -124,11 +130,7 @@ async fn nova_request(link: tauri::State<'_, AgentLink>, request: Value) -> Resu
 
 /// `activation` en la respuesta (directa o dentro de `target` para `switch_to`).
 fn find_activation(v: &Value) -> Option<Value> {
-    [v.get("activation"), v.get("target").and_then(|t| t.get("activation"))]
-        .into_iter()
-        .flatten()
-        .find(|a| a.is_object())
-        .cloned()
+    [v.get("activation"), v.get("target").and_then(|t| t.get("activation"))].into_iter().flatten().find(|a| a.is_object()).cloned()
 }
 
 /// Activa desde la interfaz la ventana que el agente no pudo poner al frente e informa al agente,
@@ -145,7 +147,9 @@ async fn coordinate_focus(link: &AgentLink, v: &mut Value) {
     let start = a.get("start").and_then(Value::as_u64);
     let ui = tauri::async_runtime::spawn_blocking(move || foreground::activate(hwnd, pid, start)).await.unwrap_or(Value::Null);
     let focus = match link.call(Request::SessionFocusReport { id, ui: ui.clone() }).await {
-        Ok(view) => json!({ "stage": view.get("resume_stage").cloned().unwrap_or(Value::Null), "detail": view.get("detail").cloned().unwrap_or(Value::Null), "ui": ui }),
+        Ok(view) => {
+            json!({ "stage": view.get("resume_stage").cloned().unwrap_or(Value::Null), "detail": view.get("detail").cloned().unwrap_or(Value::Null), "ui": ui })
+        }
         Err(e) => json!({ "stage": Value::Null, "error": e.to_string(), "ui": ui }),
     };
     if let Some(o) = v.as_object_mut() {
@@ -468,9 +472,7 @@ pub fn run() {
             let app = ctx.app_handle().clone();
             let path = request.uri().path().trim_start_matches('/').to_string();
             tauri::async_runtime::spawn(async move {
-                let not_found = || {
-                    tauri::http::Response::builder().status(404).body(Vec::new()).expect("respuesta")
-                };
+                let not_found = || tauri::http::Response::builder().status(404).body(Vec::new()).expect("respuesta");
                 let mut parts = path.splitn(2, '/');
                 let (Some(id), Some(kind)) = (parts.next(), parts.next()) else {
                     return responder.respond(not_found());
@@ -497,6 +499,8 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
             let switcher_only = std::env::args().any(|a| a == "--switcher");
+            // Inicio con Windows en modo bandeja: sin ventana; el agente se conecta igualmente.
+            let tray_only = std::env::args().any(|a| a == "--tray");
             create_switcher(&handle)?;
             // NOVA HUB abre en pantalla completa (sin bordes) salvo que se desactive en Ajustes;
             // se aplica antes de mostrarla para que no parpadee en ventana.
@@ -505,33 +509,11 @@ pub fn run() {
             }
             if switcher_only {
                 show_switcher(&handle);
-            } else {
+            } else if !tray_only {
                 show_main(&handle);
             }
 
-            let open = MenuItem::with_id(app, "open", "Abrir NOVA", true, None::<&str>)?;
-            let switcher = MenuItem::with_id(app, "switcher", "Mostrar Switcher", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Salir de la interfaz", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &switcher, &quit])?;
-            let mut tray = TrayIconBuilder::with_id("nova")
-                .tooltip("NOVA HUB")
-                .menu(&menu)
-                .show_menu_on_left_click(false)
-                .on_menu_event(|app, ev| match ev.id().as_ref() {
-                    "open" => show_main(app),
-                    "switcher" => show_switcher(app),
-                    "quit" => app.exit(0),
-                    _ => {}
-                })
-                .on_tray_icon_event(|tray, ev| {
-                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev {
-                        show_main(tray.app_handle());
-                    }
-                });
-            if let Some(icon) = app.default_window_icon() {
-                tray = tray.icon(icon.clone());
-            }
-            tray.build(app)?;
+            tray::build(app)?;
 
             // Mando en la interfaz: XInput nativo (la API Gamepad de WebView2 no es fiable).
             pad::start(handle.clone());

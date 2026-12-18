@@ -10,14 +10,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use nova_core::library::{ArtworkKind, Game, GameId, InstallState, SourceKind};
 use nova_core::sessions::{SessionBadge, SessionId};
-use nova_restore::platform::ProcessPlatform;
-use nova_restore::process::ProcessController;
 use nova_core::Timestamp;
 use nova_database::library::GamePatch;
 use nova_database::{Database, DbError};
 use nova_ipc::{ApiError, Event, GamePatchDto, Request};
-use nova_providers::custom::{self, CustomGameInput, CustomError};
+use nova_providers::custom::{self, CustomError, CustomGameInput};
 use nova_providers::{GameProvider, ProviderPresence};
+use nova_restore::platform::ProcessPlatform;
+use nova_restore::process::ProcessController;
 use nova_storage::{DataDirs, StorageError};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -84,8 +84,12 @@ pub struct Engine {
     /// buena una reanudación externa si se ve en dos pasadas seguidas (una lectura suelta de los
     /// hilos puede pillar uno ejecutando una APC del sistema).
     thaw_seen: Mutex<std::collections::HashSet<SessionId>>,
+    /// Fase de energía y diario de continuidad (QR-S). Ver `recovery`.
+    power: Mutex<recovery::PowerTrack>,
     hotkey: Mutex<Option<Arc<dyn switcher::HotkeyService>>>,
     pad: Mutex<Option<Arc<dyn switcher::PadComboService>>>,
+    /// Volumen e inicio con Windows (implementado por el agente). Ver `system`.
+    system: Mutex<Option<Arc<dyn system::SystemService>>>,
     /// Biblioteca universal (cuentas, instalaciones pedidas, vigilancia de cambios).
     library: library::LibraryCtx,
 }
@@ -144,8 +148,10 @@ impl Engine {
             cancel_wait: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             close_timeouts: Mutex::new(std::collections::HashSet::new()),
             thaw_seen: Mutex::new(std::collections::HashSet::new()),
+            power: Mutex::new(recovery::PowerTrack::default()),
             hotkey: Mutex::new(None),
             pad: Mutex::new(None),
+            system: Mutex::new(None),
             library: library::LibraryCtx::default(),
         });
         e.refresh_live_count();
@@ -158,10 +164,7 @@ impl Engine {
 
     /// ¿Se puede cerrar el agente sin perder estado? Nunca con sesiones de Quick Resume vivas.
     pub fn can_shutdown(&self) -> Result<(), ApiError> {
-        let live = self.with_db(|db| db.sessions().list())?
-            .into_iter()
-            .filter(|s| s.state.is_live())
-            .count();
+        let live = self.with_db(|db| db.sessions().list())?.into_iter().filter(|s| s.state.is_live()).count();
         if live > 0 {
             return Err(ApiError::new(
                 "SESSIONS_ACTIVE",
@@ -180,8 +183,20 @@ impl Engine {
         let _ = self.events.send(e);
     }
 
+    /// Acceso exclusivo a SQLite (AR1). El cierre es síncrono, así que el candado nunca se
+    /// mantiene a través de un `.await` (además, `MutexGuard` no es `Send` y el compilador lo
+    /// impediría en las tareas de tokio). Las consultas son de milisegundos; lo costoso (escaneos,
+    /// red, procesos) va fuera del cierre o en `spawn_blocking`.
+    ///
+    /// Si un cierre entró en pánico con el candado tomado, el `Mutex` queda «envenenado». La
+    /// conexión sigue siendo válida (una transacción a medias se revierte al soltarse), así que se
+    /// recupera en lugar de dejar al agente sin base de datos hasta reiniciarlo.
     fn with_db<T>(&self, f: impl FnOnce(&mut Database) -> Result<T, DbError>) -> Result<T, ApiError> {
-        let mut db = self.db.lock().map_err(|_| ApiError::new("INTERNAL", "base de datos bloqueada"))?;
+        let mut db = self.db.lock().unwrap_or_else(|poisoned| {
+            tracing::warn!("el acceso a la base de datos se recuperó tras un pánico anterior");
+            self.db.clear_poison();
+            poisoned.into_inner()
+        });
         f(&mut db).map_err(db_err)
     }
 
@@ -218,9 +233,8 @@ impl Engine {
                     o.games
                         .iter()
                         .map(|g| {
-                            let dir = (g.install_state == InstallState::Installed)
-                                .then(|| g.install_path.as_deref().map(Path::new))
-                                .flatten();
+                            let dir =
+                                (g.install_state == InstallState::Installed).then(|| g.install_path.as_deref().map(Path::new)).flatten();
                             nova_restore::compat::preliminary_report(dir, now())
                         })
                         .collect::<Vec<_>>()
@@ -352,9 +366,7 @@ impl Engine {
             Request::GameLaunch { id } => self.launch_game(GameId(id)).await,
             Request::GameOpenFolder { id } => {
                 let g = self.with_db(|db| db.library().get(&GameId(id)))?;
-                let path = g
-                    .install_path
-                    .ok_or_else(|| ApiError::new("NO_FOLDER", "Este juego no tiene carpeta de instalación."))?;
+                let path = g.install_path.ok_or_else(|| ApiError::new("NO_FOLDER", "Este juego no tiene carpeta de instalación."))?;
                 tokio::task::spawn_blocking(move || nova_launcher::open_folder(&path))
                     .await
                     .map_err(|e| ApiError::new("INTERNAL", e.to_string()))?
@@ -399,7 +411,11 @@ impl Engine {
             }
             Request::SessionsList => {
                 let me = Arc::clone(self);
-                to_json(tokio::task::spawn_blocking(move || me.session_views()).await.map_err(|e| ApiError::new("INTERNAL", e.to_string()))??)
+                to_json(
+                    tokio::task::spawn_blocking(move || me.session_views())
+                        .await
+                        .map_err(|e| ApiError::new("INTERNAL", e.to_string()))??,
+                )
             }
             Request::QuickResumeState => self.quick_resume_state().await,
             Request::SessionSuspend { id } => self.suspend_session(SessionId(id)).await,
@@ -421,12 +437,20 @@ impl Engine {
             }
             Request::QrSetMaxSuspended { value } => self.set_max_native(value),
             Request::QrSetDeep { enabled } => self.set_deep(enabled),
+            Request::QrSetResourceProfile { profile } => self.set_resource_profile(&profile),
             Request::SwitcherConfig => self.switcher_config(),
             Request::SwitcherSetHotkey { accelerator } => self.set_switcher_hotkey(&accelerator),
             Request::PadComboConfig => self.pad_combo_config(),
             Request::PadComboSet { combo } => self.set_pad_combo(combo),
             Request::QrResetGameCompat { game_id } => self.reset_game_compat(GameId(game_id)),
             Request::QrGameCompat { game_id } => self.game_compat(GameId(game_id)),
+            Request::QrSetNever { game_id, never } => self.set_never_suspend(GameId(game_id), never),
+            Request::PowerState => self.power_state(),
+            Request::VolumeGet => self.volume_get().await,
+            Request::VolumeSet { level, delta, muted } => self.volume_set(level, delta, muted).await,
+            Request::StartupConfig => self.startup_get().await,
+            Request::StartupSet { mode } => self.startup_set(&mode).await,
+            Request::SystemHibernate { confirm } => self.hibernate_system(confirm).await,
             Request::ArtworkPath { id, kind } => {
                 let p = self.with_db(|db| db.library().artwork_path(&GameId(id), kind))?;
                 Ok(json!(p.filter(|p| Path::new(p).is_file())))
@@ -518,9 +542,7 @@ impl Engine {
         for p in &self.providers {
             let p = Arc::clone(p);
             let source = p.source();
-            let presence = tokio::task::spawn_blocking(move || p.presence())
-                .await
-                .unwrap_or(ProviderPresence::NotDetected);
+            let presence = tokio::task::spawn_blocking(move || p.presence()).await.unwrap_or(ProviderPresence::NotDetected);
             out.push(ProviderStatus {
                 source,
                 label: source.label(),
@@ -547,16 +569,18 @@ fn to_patch(p: GamePatchDto) -> GamePatch {
 mod library;
 mod qr_compat;
 mod quick_resume;
+pub mod recovery;
 pub mod secrets;
 mod switcher;
+pub mod system;
 pub use quick_resume::{hide_windows, plan_hide, recover_window, unhide_windows, SessionView, UnhideReport, WindowOutcome, BACKGROUND_MSG};
 pub use switcher::{HotkeyService, HotkeyStatus, PadComboService, PadStatus, SETTING_HOTKEY, SETTING_PAD_COMBO};
 
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
 mod library_tests;
-#[cfg(test)]
-mod window_tests;
 #[cfg(all(test, unix))]
 mod qr_tests;
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod window_tests;
