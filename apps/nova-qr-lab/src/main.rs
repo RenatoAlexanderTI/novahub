@@ -8,10 +8,13 @@
 //!   nova-qr-lab focus                    # recuperación de la ventana y del primer plano (Windows)
 //!   nova-qr-lab suspend-diag <exe> [--repeat N] [--gap S] [--observe MS]
 //!                                        # diagnóstico hilo a hilo de una suspensión (juego ya abierto)
+//!   nova-qr-lab power prepare|verify <estado.json> [--expect preserved|lost]
+//!                                        # continuidad real ante suspensión/hibernación/apagado
 //!
 //! Escribe un informe legible y termina con código 0 solo si todas las pruebas pasan.
 
 mod engine_check;
+mod power;
 mod suspend_diag;
 
 use std::path::Path;
@@ -602,8 +605,9 @@ fn main() {
         }
         Some("qre") if args.len() >= 5 => qre(&mut r, &args[2], &args[3], &args[4]),
         Some("suspend-diag") => suspend_diag::run(&mut r, &args[2..]),
+        Some("power") => power::run(&mut r, &args[2..]),
         _ => {
-            eprintln!("uso: nova-qr-lab qr1 | focus | hide | engine | agent | qre <retroarch> <core> <rom> | suspend-diag <exe> [--repeat N] [--gap S] [--observe MS]");
+            eprintln!("uso: nova-qr-lab qr1 | focus | hide | engine | agent | qre <retroarch> <core> <rom> | suspend-diag <exe> [--repeat N] [--gap S] [--observe MS] | power prepare|verify <estado.json> [--expect preserved|lost]");
             std::process::exit(2);
         }
     }

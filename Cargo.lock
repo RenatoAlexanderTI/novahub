@@ -2488,9 +2488,11 @@ dependencies = [
  "nova-database",
  "nova-engine",
  "nova-ipc",
+ "nova-memory",
  "nova-providers",
  "nova-restore",
  "nova-storage",
+ "serde",
  "serde_json",
  "tokio",
 ]
