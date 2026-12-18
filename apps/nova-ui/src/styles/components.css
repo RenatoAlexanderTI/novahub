@@ -809,7 +809,9 @@
 
 /* ───────────────────────── Ajustes ───────────────────────── */
 
-.sgroup + .sgroup {
+.sgroup + .sgroup,
+.facts + .sgroup,
+.status-line + .sgroup {
   margin-top: var(--s-7);
 }
 .sgroup__title {

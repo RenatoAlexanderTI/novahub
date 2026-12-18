@@ -549,7 +549,7 @@ export function SwitcherApp() {
         {focused?.session && <SecondaryHint s={focused.session} />}
         <Hint k="Esc" pad="B" label={active ? "Volver al juego" : "Salir"} />
         <Hint k="Inicio" pad="View" label="NOVA" />
-        <Hint k="− / +" pad="LT" label="RT · Volumen" />
+        <Hint k="− / +" pad="LT" label={<><span className="only-pad">/ RT </span>Volumen</>} />
         <button className="sw__open-main" onClick={goHome} {...focusable("button", "sw:home")}>
           Ir a NOVA
         </button>
@@ -693,7 +693,7 @@ function VolumeOsd({ v, error }: { v: VolumeState | null; error: string | null }
   );
 }
 
-function Hint({ k, pad, label }: { k: string; pad: string; label: string }) {
+function Hint({ k, pad, label }: { k: string; pad: string; label: React.ReactNode }) {
   return <PadHint b={pad} k={k} label={label} />;
 }
 
