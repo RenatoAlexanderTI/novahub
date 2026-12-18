@@ -5,6 +5,7 @@
 //!   nova-qr-lab inspect <nombre>         # juego ya abierto: reglas de compatibilidad, solo lectura
 //!   nova-qr-lab agent [atajo]            # NOVA Agent en ejecución: atajo (y cambiarlo), memoria
 //!   nova-qr-lab qre <retroarch> <core> <rom>   # guardado/carga con RetroArch
+//!   nova-qr-lab qre-pcsx2 <pcsx2-qt.exe> <iso>  # guardado/carga con PCSX2 por PINE (BIOS y PINE del usuario)
 //!   nova-qr-lab focus                    # recuperación de la ventana y del primer plano (Windows)
 //!   nova-qr-lab suspend-diag <exe> [--repeat N] [--gap S] [--observe MS]
 //!                                        # diagnóstico hilo a hilo de una suspensión (juego ya abierto)
@@ -244,13 +245,34 @@ fn qr1(r: &mut Report) {
 
 fn qre(r: &mut Report, ra: &str, core: &str, rom: &str) {
     let launch = LaunchSpec::Executable { path: ra.into(), args: vec!["-L".into(), core.into(), rom.into()], working_dir: None };
+    qre_run(r, launch);
+}
+
+fn qre_pcsx2(r: &mut Report, exe: &str, iso: &str) {
+    let launch = LaunchSpec::Executable { path: exe.into(), args: vec![iso.into()], working_dir: None };
+    qre_run(r, launch);
+}
+
+/// Pide al emulador que se cierre: por su canal o, si no tiene orden de salida, cerrando su ventana.
+fn quit_emulator(adapter: &dyn emulators::EmulatorAdapter, profile: &emulators::EmuProfile, child: &Child) -> String {
+    match adapter.request_quit(profile) {
+        Ok(emulators::QuitRequest::CloseWindow) => {
+            native_platform().request_close(&[child.id()]);
+            "cierre ordenado de la ventana".into()
+        }
+        other => format!("{other:?}"),
+    }
+}
+
+fn qre_run(r: &mut Report, launch: LaunchSpec) {
     let Some((adapter, profile)) = emulators::detect(&launch) else {
-        r.check("RetroArch detectado", false, "el lanzamiento no se reconoce");
+        r.check("Emulador detectado", false, "el lanzamiento no se reconoce");
         return;
     };
-    r.check("RetroArch detectado", true, format!("config {:?} · puerto {}", profile.config_path, profile.command_port));
+    let name = adapter.label();
+    r.check(&format!("{name} detectado"), true, format!("config {:?} · puerto/ranura {}", profile.config_path, profile.command_port));
     if let Err(e) = adapter.readiness(&profile) {
-        r.check("RetroArch listo para QR-E", false, e);
+        r.check(&format!("{name} listo para QR-E"), false, e);
         return;
     }
     let cfg_before = profile.config_path.as_ref().and_then(|c| std::fs::read(c).ok());
@@ -258,44 +280,46 @@ fn qre(r: &mut Report, ra: &str, core: &str, rom: &str) {
     std::fs::create_dir_all(&state_dir).expect("dir");
     let spawn = |spec: &LaunchSpec| -> Child {
         let LaunchSpec::Executable { path, args, .. } = spec else { unreachable!() };
-        Command::new(path).args(args).spawn().expect("lanzar RetroArch")
+        Command::new(path).args(args).spawn().expect("lanzar el emulador")
     };
-    let mut first = spawn(&adapter.launch_spec(&profile, &state_dir, 1));
-    let up = adapter.wait_running(&profile, Duration::from_secs(20));
-    r.check("RetroArch ejecutando el juego", up.is_ok(), format!("{up:?}"));
-    std::thread::sleep(Duration::from_secs(2));
-    let saved = adapter.save_state(&profile, &state_dir, Duration::from_secs(10));
+    let mut first = spawn(&adapter.launch_spec(&profile, &state_dir, None));
+    let up = adapter.wait_running(&profile, Duration::from_secs(60));
+    r.check(&format!("{name} ejecutando el juego"), up.is_ok(), format!("{up:?}"));
+    std::thread::sleep(Duration::from_secs(5));
+    let saved = adapter.save_state(&profile, &state_dir, Duration::from_secs(30));
     r.check("Estado guardado y verificado", saved.is_ok(), format!("{saved:?}"));
-    let quit = adapter.request_quit(&profile);
-    let exited = (0..50).any(|_| {
+    let quit = quit_emulator(adapter.as_ref(), &profile, &first);
+    let exited = (0..100).any(|_| {
         std::thread::sleep(Duration::from_millis(200));
         matches!(first.try_wait(), Ok(Some(_)))
     });
-    r.check("RetroArch se cerró (libera RAM y VRAM)", exited, format!("{quit:?}"));
+    r.check(&format!("{name} se cerró (libera RAM y VRAM)"), exited, format!("{quit} · si pidió confirmación, ciérralo y repite"));
     if !exited {
         let _ = first.kill();
+        let _ = first.wait();
     }
     let Ok(saved) = saved else { return };
     r.check("Integridad del estado", verify_state(&saved).is_ok(), format!("sha256 {}", &saved.sha256[..16]));
-    let mut second = spawn(&adapter.launch_spec(&profile, &state_dir, saved.slot));
-    let up2 = adapter.wait_running(&profile, Duration::from_secs(20));
-    r.check("Nuevo proceso de RetroArch en marcha", up2.is_ok(), format!("{up2:?}"));
-    let loaded = adapter.load_state(&profile, &state_dir, &saved, Duration::from_secs(10));
-    r.check("Estado cargado y confirmado por RetroArch", loaded.is_ok(), format!("ranura {} · {loaded:?}", saved.slot));
+    let mut second = spawn(&adapter.launch_spec(&profile, &state_dir, Some(&saved)));
+    let up2 = adapter.wait_running(&profile, Duration::from_secs(60));
+    r.check(&format!("Nuevo proceso de {name} en marcha"), up2.is_ok(), format!("{up2:?}"));
+    let loaded = adapter.load_state(&profile, &state_dir, &saved, Duration::from_secs(20));
+    r.check(&format!("Estado cargado y confirmado por {name}"), loaded.is_ok(), format!("ranura {} · {loaded:?}", saved.slot));
     // Corrupción detectada antes de cargar.
     let mut bad = saved.clone();
     bad.sha256 = "0".repeat(64);
     r.check("Estado alterado rechazado", verify_state(&bad).is_err(), "hash distinto → no se carga");
-    let _ = adapter.request_quit(&profile);
-    std::thread::sleep(Duration::from_secs(1));
-    let _ = second.kill();
+    let _ = quit_emulator(adapter.as_ref(), &profile, &second);
+    let gone = (0..50).any(|_| {
+        std::thread::sleep(Duration::from_millis(200));
+        matches!(second.try_wait(), Ok(Some(_)))
+    });
+    if !gone {
+        let _ = second.kill();
+    }
     let _ = second.wait();
     let cfg_after = profile.config_path.as_ref().and_then(|c| std::fs::read(c).ok());
-    r.check(
-        "retroarch.cfg del usuario intacto",
-        cfg_before == cfg_after,
-        "NOVA usa --appendconfig sin escribir la configuración del usuario",
-    );
+    r.check("Configuración del usuario intacta", cfg_before == cfg_after, "NOVA no escribe la configuración del emulador");
     let _ = std::fs::remove_dir_all(&state_dir);
 }
 
@@ -604,10 +628,11 @@ fn main() {
             }
         }
         Some("qre") if args.len() >= 5 => qre(&mut r, &args[2], &args[3], &args[4]),
+        Some("qre-pcsx2") if args.len() >= 4 => qre_pcsx2(&mut r, &args[2], &args[3]),
         Some("suspend-diag") => suspend_diag::run(&mut r, &args[2..]),
         Some("power") => power::run(&mut r, &args[2..]),
         _ => {
-            eprintln!("uso: nova-qr-lab qr1 | focus | hide | engine | agent | qre <retroarch> <core> <rom> | suspend-diag <exe> [--repeat N] [--gap S] [--observe MS] | power prepare|verify <estado.json> [--expect preserved|lost]");
+            eprintln!("uso: nova-qr-lab qr1 | focus | hide | engine | agent | qre <retroarch> <core> <rom> | qre-pcsx2 <pcsx2-qt.exe> <juego.iso> | suspend-diag <exe> [--repeat N] [--gap S] [--observe MS] | power prepare|verify <estado.json> [--expect preserved|lost]");
             std::process::exit(2);
         }
     }

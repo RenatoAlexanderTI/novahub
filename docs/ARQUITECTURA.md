@@ -321,6 +321,9 @@ Plan, investigación y clasificación de alternativas en
 
 - **QR-S**: continuidad ante suspensión/hibernación/apagado de Windows con reconciliación por
   identidad y diario de energía ([ADR-0008](adr/0008-continuidad-energia-qr-s.md)).
+- **QR-E de PCSX2 por PINE** (`nova-restore/src/emulators/{pine,pcsx2}.rs`,
+  [ADR-0010](adr/0010-pcsx2-pine.md)): guardar en una ranura propia, copia verificada, restaurar con
+  `-statefile` y confirmar por PINE.
 - **Botón «Hibernar»**: `system_hibernate` (confirmación obligatoria, `SetSuspendState` con
   `SeShutdownPrivilege`) para conservar los juegos en memoria al apagar el equipo.
 - **QR-P para emuladores**: almacén de checkpoints con manifiesto, sha256 y reparación

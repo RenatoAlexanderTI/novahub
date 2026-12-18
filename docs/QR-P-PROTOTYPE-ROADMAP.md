@@ -13,7 +13,7 @@ un proceso nuevo con confirmación**. Para juegos nativos sin cooperación no ex
 | P0 | QR-E RetroArch (hecho) | Linux, 9/9 ×2 | — | Hecho |
 | P1 | Sonda de capacidades (solo lectura) | Windows (tu PC) | — | Alta |
 | P2 | QR-P de RetroArch tras reiniciar Windows | Windows | P0 | Alta |
-| P3 | Adaptador PINE para PCSX2 | Windows con PCSX2 | Interfaz `ResumeAdapter` | Media |
+| P3 | Adaptador PINE para PCSX2 | Windows con PCSX2 | Interfaz `ResumeAdapter` | **Implementado** (ADR-0010); falta validarlo con PCSX2 real |
 | P4 | Manifiesto de checkpoint e `INCOMPATIBLE` | Linux + Windows | P2 | Media |
 | P5 | Interfaz `ResumeAdapter` y refactor sin cambio de comportamiento | Linux + Windows | — | Media |
 | P6 | Estudio de memoria con dos juegos reales (profunda vs ligera vs prioridad de memoria) | Windows | — | Alta |
@@ -39,6 +39,12 @@ un proceso nuevo con confirmación**. Para juegos nativos sin cooperación no ex
   en el log, la partida continúa donde estaba. Con el archivo alterado a mano: `CORRUPT`, no se carga.
 
 ## P3 — Adaptador PINE (PCSX2)
+
+> **Estado:** implementado según [ADR-0010](adr/0010-pcsx2-pine.md). La confirmación de carga
+> elegida es «máquina virtual en marcha tras `-statefile` + mismo CRC y serie» (PCSX2 apaga la
+> máquina si no puede cargar el estado al arrancar). Pendiente: prueba con PCSX2 real
+> (`nova-qr-lab qre-pcsx2`).
+
 - **Requisitos:** PCSX2 instalado por el usuario con el servidor PINE activado (ranura 28011).
 - **Procedimiento:** conectar por TCP local; `MsgVersion`, `MsgTitle`/`MsgID` para comprobar que es el
   juego esperado; `MsgSaveState(slot)`; esperar al archivo de estado y calcular hash; cerrar PCSX2 a

@@ -8,7 +8,7 @@ Centro de videojuegos universal para Windows, con biblioteca unificada y **NOVA 
 > | Nivel | Qué hace | Sobrevive a |
 > |---|---|---|
 > | QR1 | Suspende el juego en memoria (todo o nada, con rollback) | cambiar de juego; suspensión e hibernación de Windows (comprobado al volver; validación en Windows real pendiente) |
-> | QRE | Estados guardados verificados de emuladores (RetroArch) | también apagar y reiniciar |
+> | QRE | Estados guardados verificados de emuladores (RetroArch; PCSX2 por PINE, validación en Windows real pendiente) | también apagar y reiniciar |
 > | QR0 | Solo seguimiento (anticheat, incompatibilidad o preferencia) | — |
 >
 > Ningún juego nativo sobrevive a apagar o reiniciar Windows (tampoco con Inicio rápido): Windows

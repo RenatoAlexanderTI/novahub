@@ -70,6 +70,24 @@ Las mismas comprobaciones corren en la CI (`.github/workflows/ci.yml`), más el 
 Windows desde Linux (`--cfg nova_check_windows` y destino `x86_64-pc-windows-gnu`) y la prueba real
 de RetroArch.
 
+### PCSX2 con Quick Resume (QR-E por PINE)
+
+1. En PCSX2: Ajustes → Avanzado → PINE → activar (ranura 28011 por defecto) y reiniciar PCSX2.
+   Queda como `EnablePINE = true` en `[EmuCore]` de `inis\PCSX2.ini`.
+2. Añade el juego a NOVA como acceso propio: ejecutable `pcsx2-qt.exe` y como argumento la imagen
+   del disco (`.iso`, `.chd`…). NOVA lo reconoce y lo marca como «Guardada en disco».
+3. Opcional: desactiva «Confirmar apagado» en PCSX2 (Ajustes → Interfaz) para que se cierre solo
+   después de guardar; si no, PCSX2 pregunta y NOVA espera a que confirmes.
+
+NOVA guarda en la ranura 99 (no aparece en los menús de PCSX2; tus ranuras 1-10 no se tocan), copia
+el estado a su carpeta de sesión y retira el original. Al reanudar abre PCSX2 con `-statefile`. La
+BIOS de PS2 es tuya: NOVA no la incluye. Prueba guiada con el emulador real:
+
+```powershell
+cargo build -p nova-qr-lab
+target\debug\nova-qr-lab.exe qre-pcsx2 "C:\Program Files\PCSX2\pcsx2-qt.exe" "D:\PS2\juego.iso"
+```
+
 ### Quick Resume con procesos reales
 
 ```powershell
