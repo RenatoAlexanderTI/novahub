@@ -32,13 +32,22 @@ fn name() -> std::io::Result<interprocess::local_socket::Name<'static>> {
     SOCKET_NAME.to_ns_name::<GenericNamespaced>()
 }
 
+fn name_of(n: &str) -> std::io::Result<interprocess::local_socket::Name<'_>> {
+    n.to_ns_name::<GenericNamespaced>()
+}
+
 /// Crea el socket del agente. Falla con `AlreadyRunning` si otro agente lo tiene.
 ///
 /// En Windows el pipe se crea con una DACL explícita (ADR-0003, R3): solo el usuario que ejecuta
 /// el agente y SYSTEM pueden abrirlo; los accesos por red se deniegan. Si no se puede construir
 /// el descriptor, el agente **no** abre el canal (falla cerrado).
 pub fn bind() -> Result<interprocess::local_socket::tokio::Listener, IpcError> {
-    let n = name().map_err(|e| IpcError::Unavailable(e.to_string()))?;
+    bind_at(SOCKET_NAME)
+}
+
+/// `bind` con otro nombre de canal (pruebas: no chocan con un agente en ejecución).
+fn bind_at(socket: &str) -> Result<interprocess::local_socket::tokio::Listener, IpcError> {
+    let n = name_of(socket).map_err(|e| IpcError::Unavailable(e.to_string()))?;
     let opts = ListenerOptions::new().name(n);
     #[cfg(windows)]
     let opts = {
@@ -111,7 +120,11 @@ pub struct IpcClient {
 
 impl IpcClient {
     pub async fn connect() -> Result<Self, IpcError> {
-        let n = name().map_err(|e| IpcError::Unavailable(e.to_string()))?;
+        Self::connect_at(SOCKET_NAME).await
+    }
+
+    async fn connect_at(socket: &str) -> Result<Self, IpcError> {
+        let n = name_of(socket).map_err(|e| IpcError::Unavailable(e.to_string()))?;
         let stream = Stream::connect(n).await.map_err(|e| IpcError::Unavailable(e.to_string()))?;
         let (recv, send) = tokio::io::split(stream);
         Ok(Self { inner: Mutex::new((BufReader::new(recv).lines(), send)), next_id: AtomicU64::new(1) })
@@ -171,5 +184,33 @@ impl IpcClient {
             }
         });
         Ok(rx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Ida y vuelta por el canal real (named pipe en Windows, socket local en Linux) con el mismo
+    /// descriptor de seguridad que usa el agente: el propio usuario debe poder conectarse y el
+    /// servidor debe ver el PID verdadero del cliente.
+    #[tokio::test]
+    async fn round_trip_over_the_real_channel_reports_the_peer_pid() {
+        let socket = format!("nova-agent-test-{}", std::process::id());
+        let listener = bind_at(&socket).expect("crear el canal con su descriptor de seguridad");
+        let server = tokio::spawn(async move {
+            let stream = listener.accept().await.expect("aceptar");
+            let mut conn = ServerConn::new(stream);
+            let peer = conn.peer_pid();
+            let Some(ClientFrame::Request { id, .. }) = conn.next().await.expect("leer") else { panic!("se esperaba una petición") };
+            conn.send(&ServerFrame::Response { id, ok: Some(json!({ "pong": true })), error: None }).await.expect("responder");
+            peer
+        });
+        let client = IpcClient::connect_at(&socket).await.expect("el propio usuario puede conectarse");
+        let r = client.call(Request::AgentInfo).await.expect("respuesta");
+        assert_eq!(r["pong"], true);
+        let peer = server.await.unwrap();
+        assert_eq!(peer, Some(std::process::id()), "PID del cliente verificado por el sistema");
     }
 }
