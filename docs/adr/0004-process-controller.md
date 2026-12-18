@@ -36,5 +36,17 @@ pub trait ProcessController {
 }
 ```
 
-En la Fase 2 solo existen los tipos y la interfaz; no hay implementación activa ni botones que la
-usen.
+En la Fase 2 solo existían los tipos y la interfaz.
+
+## Estado actual (2026-12-18)
+
+- Implementado en `nova-restore/src/process.rs` (`ProcessController` sobre `ProcessPlatform`:
+  `WindowsPlatform` con `NtSuspendProcess`, `ProcfsPlatform` en Linux con SIGSTOP/SIGCONT para
+  pruebas con procesos reales, y `FakePlatform`). La firma real es
+  `suspend_tree(&[ProcId], trim) -> Result<SuspendReceipt, SuspendError>` y
+  `resume(&SuspendReceipt) -> Result<ResumeReport, ResumeError>`; la verificación va dentro.
+- La regla 4 evolucionó: el resultado de cada intento queda en un historial de compatibilidad por
+  juego (`qr_compat`), que distingue fallo temporal de incompatibilidad confirmada; el usuario puede
+  pedir reevaluarlo o marcar «No suspender nunca este juego».
+- Las sesiones suspendidas sobreviven a la suspensión e hibernación de Windows y se comprueban por
+  identidad al volver: [ADR-0008](0008-continuidad-energia-qr-s.md).
