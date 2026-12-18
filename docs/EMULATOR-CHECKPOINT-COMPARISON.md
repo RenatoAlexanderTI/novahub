@@ -40,6 +40,6 @@ Fecha: 2026-12-02. Detalle y fuentes en `RESEARCH-PERSISTENT-QUICK-RESUME.md` y
 |---|---|---|
 | `RetroArchProvider` | Estable | Adaptarlo a `PersistentSessionProvider` y probar tras reiniciar Windows en tu PC. |
 | `XbasedProvider` | Experimental | POC en Windows con un juego tuyo: `XBASED_AUTO_CMD` para guardar, `loadstate=` para cargar, copiar también `blobs/`. Pedir al proyecto un disparador de guardado estable. |
-| `PCSX2Provider` | Prototipo | POC con PINE + `-statefile`. |
+| `PCSX2Provider` | Implementado (`emulators/pcsx2.rs`, ADR-0010) | Probado contra un servidor PINE simulado; falta PCSX2 real en Windows. |
 | `XemuProvider` | Investigación | Probar si `-qmp`/`-loadvm` funcionan como paso a QEMU; si no, descartar. |
 | `XeniaProvider` | No disponible | `CanCheckpoint` devuelve siempre «no» con el motivo. |

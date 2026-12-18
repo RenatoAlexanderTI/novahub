@@ -189,7 +189,7 @@ export function QuickResumeView() {
           <HardDrive size={22} className="tier__icon" />
           <h2 className="tier__title">Emuladores · Guardada en disco</h2>
           <ul className="tier__facts">
-            <li>Usa los save states del propio emulador (hoy: RetroArch con comandos de red).</li>
+            <li>Usa los save states del propio emulador: RetroArch (comandos de red) y PCSX2 (PINE).</li>
             <li>El emulador se cierra: libera RAM y VRAM. Sobrevive a reinicios.</li>
             <li>Antes de cargar, NOVA comprueba la huella del archivo; si cambió, no lo carga.</li>
           </ul>

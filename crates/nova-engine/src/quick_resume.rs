@@ -1262,7 +1262,7 @@ impl Engine {
                 s.emu_json = serde_json::to_string(p).ok();
                 let adapter = emulators::adapters().into_iter().find(|a| a.id() == p.adapter);
                 match adapter {
-                    Some(a) => a.launch_spec(p, &self.session_dir(&s.id), 1),
+                    Some(a) => a.launch_spec(p, &self.session_dir(&s.id), None),
                     None => g.launch.clone(),
                 }
             }
@@ -2181,7 +2181,14 @@ impl Engine {
             // QR-P: copia verificada y manifiesto en el almacén de checkpoints. Si falla (p. ej.
             // sin espacio), el estado del emulador sigue siendo válido: se avisa, no se pierde.
             let durable = commit_checkpoint(&store, &saved, sid, gid, gname, adapter_id);
-            let _ = adapter.request_quit(&profile);
+            if let Ok(emulators::QuitRequest::CloseWindow) = adapter.request_quit(&profile) {
+                // Sin orden de salida en su canal (PCSX2): cierre ordenado de sus ventanas, solo a
+                // los procesos que siguen siendo los de la sesión (identidad comprobada).
+                let pids: Vec<u32> = ids.iter().filter(|id| p.alive(id)).map(|id| id.pid).collect();
+                if !pids.is_empty() {
+                    p.request_close(&pids);
+                }
+            }
             let deadline = Instant::now() + Duration::from_secs(10);
             let mut exited = false;
             while Instant::now() < deadline {
@@ -2265,7 +2272,7 @@ impl Engine {
         }
         self.set_state(&mut s, SessionState::Restoring, Some("Restaurando estado guardado"))?;
         let dir = self.session_dir(&s.id);
-        let spec = adapter.launch_spec(&profile, &dir, saved.slot);
+        let spec = adapter.launch_spec(&profile, &dir, Some(&saved));
         let launched = blocking(move || nova_launcher::launch(&spec)).await?;
         let root = match launched {
             Ok(nova_launcher::LaunchOutcome::Spawned { pid }) => Some(pid),

@@ -6,11 +6,14 @@
 //! | Emulador | Guardar | Cargar | Soporte |
 //! |---|---|---|---|
 //! | RetroArch | Network Control Interface (`SAVE_STATE`, UDP) | `LOAD_STATE` (UDP) tras arrancar, confirmado en su registro | **Sí**, si el núcleo declara `savestate = "true"` |
-//! | Dolphin, PCSX2, DuckStation, PPSSPP… | solo atajos de teclado | parámetros de arranque | No: guardar exigiría simular teclas |
+//! | PCSX2 (Qt, 1.7 y 2.x) | PINE `MsgSaveState` en la ranura 99 (socket local) | `-statefile` al arrancar, confirmado por PINE (en marcha, mismo CRC y serie) | **Sí**, si PINE está activado |
+//! | Dolphin, DuckStation, PPSSPP… | solo atajos de teclado | parámetros de arranque | No: guardar exigiría simular teclas |
 //!
 //! Los emuladores sin adaptador siguen pudiendo usar QR-1 (suspensión en memoria) como cualquier
 //! otro programa.
 
+pub mod pcsx2;
+pub mod pine;
 pub mod retroarch;
 
 use std::fs;
@@ -52,6 +55,16 @@ pub struct SavedState {
     pub saved_at: i64,
 }
 
+/// Cómo se cierra el emulador después de guardar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuitRequest {
+    /// La orden de salida ya se envió por el canal del emulador.
+    Sent,
+    /// El canal no tiene orden de salida: quien llama pide el cierre ordenado de sus ventanas
+    /// (WM_CLOSE / SIGTERM) a los procesos de la sesión.
+    CloseWindow,
+}
+
 pub trait EmulatorAdapter: Send + Sync {
     fn id(&self) -> &'static str;
     fn label(&self) -> &'static str;
@@ -59,12 +72,13 @@ pub trait EmulatorAdapter: Send + Sync {
     fn detect(&self, launch: &LaunchSpec) -> Option<EmuProfile>;
     /// ¿Está listo para QR-E? `Err` con instrucciones para el usuario.
     fn readiness(&self, p: &EmuProfile) -> Result<(), String>;
-    /// Lanzamiento aislado: estados y registro en `state_dir`, ranura activa `slot`.
-    fn launch_spec(&self, p: &EmuProfile, state_dir: &Path, slot: u32) -> LaunchSpec;
+    /// Lanzamiento aislado: estados y registro en `state_dir`. `resume`: el estado verificado que
+    /// se va a restaurar (`None` en un arranque normal).
+    fn launch_spec(&self, p: &EmuProfile, state_dir: &Path, resume: Option<&SavedState>) -> LaunchSpec;
     /// Guarda el estado actual y espera a que el archivo esté completo.
     fn save_state(&self, p: &EmuProfile, state_dir: &Path, timeout: Duration) -> Result<SavedState, String>;
-    /// Pide al emulador que se cierre.
-    fn request_quit(&self, p: &EmuProfile) -> Result<(), String>;
+    /// Pide al emulador que se cierre (o indica que hay que cerrar su ventana).
+    fn request_quit(&self, p: &EmuProfile) -> Result<QuitRequest, String>;
     /// Espera a que el emulador esté ejecutando el juego.
     fn wait_running(&self, p: &EmuProfile, timeout: Duration) -> Result<(), String>;
     /// Carga `saved` en el emulador ya en marcha y **confirma** que la carga se produjo.
@@ -73,7 +87,7 @@ pub trait EmulatorAdapter: Send + Sync {
 }
 
 pub fn adapters() -> Vec<Box<dyn EmulatorAdapter>> {
-    vec![Box::new(retroarch::RetroArch)]
+    vec![Box::new(retroarch::RetroArch), Box::new(pcsx2::Pcsx2)]
 }
 
 pub fn detect(launch: &LaunchSpec) -> Option<(Box<dyn EmulatorAdapter>, EmuProfile)> {

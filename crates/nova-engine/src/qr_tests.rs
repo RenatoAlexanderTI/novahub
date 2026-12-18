@@ -796,3 +796,79 @@ async fn resource_profile_is_stored_and_reported() {
     let bad = e.handle(Request::QrSetResourceProfile { profile: "TURBO".into() }).await.unwrap_err();
     assert_eq!(bad.code, "INVALID_INPUT");
 }
+
+/// QR-E con PCSX2 por PINE de extremo a extremo, contra un PCSX2 simulado (`testdata/fake_pcsx2.py`)
+/// que habla PINE por el mismo socket que el real: guardar en la ranura de NOVA, cerrar el emulador
+/// pidiendo el cierre de su ventana (PINE no tiene orden de salida), reabrir con `-statefile` y
+/// confirmar por PINE que es el mismo juego. Se omite si no hay python3.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn qre_pcsx2_pine_save_close_restore() {
+    if std::process::Command::new("python3").arg("-c").arg("0").status().map(|s| !s.success()).unwrap_or(true) {
+        eprintln!("python3 no disponible: se omite la prueba de PCSX2 simulado");
+        return;
+    }
+    use std::os::unix::fs::PermissionsExt;
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().join("PCSX2");
+    fs::create_dir_all(root.join("inis")).unwrap();
+    fs::create_dir_all(root.join("sstates")).unwrap();
+    fs::write(root.join("portable.ini"), "").unwrap();
+    fs::write(root.join("inis/PCSX2.ini"), "[EmuCore]\nEnablePINE = true\nPINESlot = 47213\n[Folders]\nSavestates = sstates\n").unwrap();
+    let exe = root.join("pcsx2-qt");
+    fs::write(&exe, include_str!("testdata/fake_pcsx2.py")).unwrap();
+    fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+    let iso = root.join("game.iso");
+    fs::write(&iso, b"iso").unwrap();
+    let user_state = root.join("sstates/SLUS-20312 (ABCD1234).01.p2s");
+    fs::write(&user_state, b"user").unwrap();
+
+    let data = t.path().join("data");
+    let e = engine(&data);
+    let launch = nova_core::library::LaunchSpec::Executable {
+        path: exe.display().to_string(),
+        args: vec![iso.display().to_string()],
+        working_dir: None,
+    };
+    let id = e
+        .with_db(|db| db.library().insert_custom("PS2", &launch, None, nova_core::library::LauncherRequirement::Unknown, None, now()))
+        .unwrap()
+        .to_string();
+    e.handle(Request::GameLaunch { id: id.clone() }).await.unwrap();
+    let s = wait_state(&e, &id, "RUNNING").await;
+    assert_eq!(s["tier"], "QRE", "{s}");
+    assert_eq!(s["emulator"], "PCSX2");
+    let sid = s["id"].as_str().unwrap().to_string();
+    let pid = s["processes"][0]["pid"].as_u64().unwrap();
+    tokio::time::sleep(Duration::from_millis(800)).await; // el simulado abre su socket
+
+    // Guardar = estado verificado en la carpeta de la sesión + emulador cerrado por su ventana.
+    let saved = e.handle(Request::SessionSuspend { id: sid.clone() }).await.unwrap();
+    assert_eq!(saved["state"], "SAVED", "{saved}");
+    assert!(saved["detail"].is_null(), "sin avisos: {saved}");
+    let path = saved["checkpoint"]["path"].as_str().unwrap().to_string();
+    assert!(path.contains(&sid) && path.ends_with(".99.p2s"), "{path}");
+    assert!(!Path::new(&format!("/proc/{pid}")).exists() || proc_state(pid) == 'Z', "PCSX2 cerrado");
+    assert_eq!(fs::read(&user_state).unwrap(), b"user", "los estados del usuario no se tocan");
+    let store = e.checkpoint_store(&SessionId(sid.clone()));
+    assert_eq!(store.latest_valid().expect("checkpoint verificado").adapter, "pcsx2");
+
+    // Restaurar = nuevo proceso con `-statefile` y confirmación por PINE.
+    let back = e.handle(Request::SessionResume { id: sid.clone() }).await.unwrap();
+    assert_eq!(back["state"], "RUNNING", "{back}");
+    let pid2 = back["processes"][0]["pid"].as_u64().unwrap();
+    assert_ne!(pid, pid2);
+    let log = fs::read_to_string(root.join("fake.log")).unwrap();
+    assert!(log.contains(&format!("statefile {path} loaded")), "{log}");
+    let ev = e.handle(Request::SessionEvents { id: sid.clone() }).await.unwrap();
+    assert!(ev.to_string().contains("confirmado por el emulador"));
+
+    // Guardar otra vez y descartar: se borran el estado y el almacén de checkpoints.
+    let saved = e.handle(Request::SessionSuspend { id: sid.clone() }).await.unwrap();
+    assert_eq!(saved["state"], "SAVED", "{saved}");
+    assert!(!Path::new(&format!("/proc/{pid2}")).exists() || proc_state(pid2) == 'Z', "PCSX2 cerrado otra vez");
+    let path = saved["checkpoint"]["path"].as_str().unwrap().to_string();
+    e.handle(Request::SessionDiscard { id: sid, confirm: true }).await.unwrap();
+    assert!(!Path::new(&path).exists());
+    assert!(!store.dir().exists(), "descartar borra también el almacén");
+    assert_eq!(fs::read(&user_state).unwrap(), b"user");
+}

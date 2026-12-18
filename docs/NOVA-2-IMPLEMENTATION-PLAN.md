@@ -81,9 +81,9 @@ Consecuencias de diseño:
 |---|---|---|
 | QR1: suspensión en memoria (`NtSuspendProcess`, todo o nada con rollback, ADR-0004) | A | Existente; validada en Windows en ciclos anteriores |
 | QR-S: continuidad de QR1 a través de S3/S0ix/S4 con reconciliación por identidad | A | **Implementada**; probada en Linux; compilada para Windows; **pendiente de validar en Windows** (laboratorio §8) |
-| QRE: estados guardados de emuladores (RetroArch, comandos de red) | A | Existente; **reforzada** con almacén verificado (QR-P) y probada con RetroArch real en Linux |
+| QRE: estados guardados de emuladores (RetroArch por comandos de red; PCSX2 por PINE) | A | Existente; **reforzada** con almacén verificado (QR-P) y probada con RetroArch real en Linux |
 | QR-P para emuladores: checkpoint con manifiesto, sha256, rotación segura y reparación | A | **Implementada** (`nova-restore/src/checkpoint.rs`) |
-| PCSX2 por PINE (guardar/cargar por ranura) + `-statefile` al arrancar | B | Evaluada, no implementada: PINE debe activarse en PCSX2, la BIOS de PS2 no es redistribuible y no se pudo probar aquí |
+| PCSX2 por PINE: guardar en la ranura 99 + `-statefile` al arrancar | A | **Implementado** (§5.7, ADR-0010); probado en Linux contra un PCSX2 simulado; compilado para Windows; **pendiente de validar con PCSX2 real** |
 | Botón «Hibernar» en NOVA (`SetSuspendState(TRUE, …)`): conserva todas las sesiones QR1 | A | **Implementado** (§5.6); probado en Linux con un servicio simulado; compilado para Windows; **pendiente de validar en Windows** |
 | Congelación por *Job Object* (`JobObjectFreezeInformation`, como PLM de UWP) | C | Alternativa a `NtSuspendProcess`; poco documentada para apps de escritorio |
 | `PssCaptureSnapshot` / minidump para restaurar | D | Solo diagnóstico; no restaura un proceso |
@@ -129,7 +129,7 @@ Correspondencia con los nombres de la directiva:
 | Rol de la directiva | Implementación |
 |---|---|
 | CapabilityProbe | `preflight` + `qr_compat` (por juego) y `nova_memory::power_capabilities()` (sistema) |
-| PersistentSessionProvider / ResumeAdapter | `nova_restore::emulators::EmulatorAdapter` (RetroArch como referencia) |
+| PersistentSessionProvider / ResumeAdapter | `nova_restore::emulators::EmulatorAdapter` (RetroArch y PCSX2) |
 | CheckpointStore | `CheckpointStore` en `<datos>/checkpoints/<sesión>/` |
 | CheckpointManifest | `CheckpointManifest` (versión, sesión, juego, adaptador, ranura, bytes, sha256, fecha, versión de NOVA) |
 | CheckpointValidator | `CheckpointStore::validate` / `latest_valid` (tamaño + sha256; manifiesto actual y anterior) |
@@ -190,6 +190,17 @@ la identidad de cada sesión como en cualquier otra hibernación.
 No se añadió a la bandeja a propósito: un elemento de menú no tiene confirmación y la acción apaga
 el equipo. NOVA nunca hiberna por su cuenta.
 
+### 5.7 QR-E de PCSX2 por PINE (ADR-0010)
+
+| Pieza | Dónde | Comportamiento |
+|---|---|---|
+| Cliente PINE | `nova-restore/src/emulators/pine.rs` | Escrito desde la especificación, sin dependencias. TCP `127.0.0.1:<ranura>` en Windows; socket Unix en Linux. Solo `Status`, `ID`, `UUID` y `SaveState` |
+| Detección | `pcsx2.rs` → `detect` | Ejecutable `pcsx2*` con una imagen de disco como argumento. Quita `-state`/`-statefile` del usuario. Lee `inis/PCSX2.ini` (portable o «Documentos\PCSX2»): `EnablePINE`, `PINESlot`, `[Folders] Savestates` |
+| Guardar | `save_state` | Comprueba que la máquina está en marcha, lee CRC y serie y pide `MsgSaveState(99)`. Espera al ZIP completo, lo copia a la sesión, verifica el sha256 de la copia y del original y retira el original. Las ranuras 1-10 del usuario no se tocan |
+| Cerrar | `request_quit` → `QuitRequest::CloseWindow` | El motor pide WM_CLOSE solo a los procesos de la sesión con la identidad comprobada |
+| Restaurar | `launch_spec(Some(estado))` + `wait_running` + `load_state` | `-statefile <copia verificada>`. Confirma cuando la máquina está en marcha y el CRC y la serie coinciden; si la máquina está apagada (la carga falló), RESTORE_FAILED y el estado se conserva |
+| Laboratorio | `nova-qr-lab qre-pcsx2 <pcsx2-qt.exe> <iso>` | Guardar, cerrar, reabrir, confirmar, rechazar un estado alterado y comprobar la configuración intacta, con el PCSX2 real del usuario |
+
 ## 6. IPC (protocolo 2)
 
 Peticiones nuevas: `qr_set_never`, `power_state`, `volume_get`, `volume_set {level?, delta?, muted?}`,
@@ -208,13 +219,14 @@ Errores nuevos: `PROTOCOL_MISMATCH` (capa nativa), `CONFIRM_HIBERNATE` (pide con
 | Prueba | Resultado en este ciclo |
 |---|---|
 | `cargo fmt --all --check` | correcto |
-| `cargo test --workspace --exclude nova-hub` (Linux, procesos reales) | 213 correctas, 0 fallos (local y CI ubuntu-26.04) |
+| `cargo test --workspace --exclude nova-hub` (Linux, procesos reales) | 224 correctas, 0 fallos (local) |
 | CI `windows` en Windows Server 2025 (MSVC): `clippy -D warnings` + `cargo test --workspace --exclude nova-hub` | 198 correctas, 0 fallos; incluye las reglas de «Hibernar», recuperación, almacén de checkpoints, servicio de sistema y la ida y vuelta por el **named pipe real con su DACL** (el propio usuario conecta; el PID del cliente lo verifica Windows) |
 | `cargo clippy --workspace --exclude nova-hub --all-targets -- -D warnings` | 0 avisos |
 | `RUSTFLAGS=--cfg nova_check_windows cargo clippy …` | 0 avisos |
 | `cargo clippy --workspace --target x86_64-pc-windows-gnu -- -D warnings` (incluye Tauri) | 0 avisos |
 | Enlazado de `nova-agent.exe`, `nova-qr-lab.exe`, `nova-testgame.exe` y pruebas para Windows | correcto (no ejecutados) |
 | QRE + QR-P con RetroArch real (guardar, cerrar, «apagado» simulado, reparación, doble daño) | correcto en Linux |
+| QRE de PCSX2 contra un PCSX2 simulado (PINE con el mismo formato y socket): pruebas unitarias, motor de extremo a extremo (`qre_pcsx2_pine_save_close_restore`) y `nova-qr-lab qre-pcsx2` | correcto en Linux (laboratorio 9/9). Las pruebas del adaptador también corren en Windows por TCP en la CI |
 | `npm run build` (tsc + Vite) | correcto |
 | `scripts/e2e-browser.mjs` contra el agente real (Linux) | 9/9 (incluye la fila «Hibernar» de Ajustes) |
 | `nova-qr-lab power prepare/verify` (Linux, mismo arranque; proceso muerto) | conservado 7/7; perdido detectado |
@@ -251,13 +263,17 @@ de juego (rollback).
     real con una cuenta estándar (privilegio `SeShutdownPrivilege`); sesiones QR1 conservadas y
     comprobadas al volver (diario `HIBERNATE_REQUESTED` → suspensión → reanudación); juego D3D
     suspendido a través de la hibernación; mensaje si Windows se niega (por ejemplo, por directiva).
+11. PCSX2 real (`nova-qr-lab qre-pcsx2`): nombre del estado `<serie> (<CRC>).99.p2s` en `sstates`,
+    apagado de la máquina si `-statefile` falla, cierre con WM_CLOSE (con y sin «Confirmar apagado»),
+    instalación portable y en «Documentos\PCSX2» (también redirigida a OneDrive).
 
 ## 10. Limitaciones conocidas
 
 - Ningún juego nativo sobrevive a apagar o reiniciar Windows; con Inicio rápido, «Apagar» también
   los cierra. NOVA lo dice y no lo disimula.
 - Windows no distingue S3 de S4: el diario dice «suspensión o hibernación».
-- QRE solo para RetroArch (adaptador de referencia). PCSX2 queda en B.
+- QRE para RetroArch y PCSX2. PCSX2 necesita PINE activado y la BIOS del usuario, y un estado puede
+  no cargar si PCSX2 se actualiza entre guardar y restaurar (NOVA lo informa y conserva el estado).
 - El volumen es el maestro del dispositivo predeterminado; no hay volumen por juego.
 - La bandeja consulta el estado cada 5 s (no por eventos).
 - Notificaciones: se usan los avisos del agente (`agent_notice`) y los de la interfaz; no hay
@@ -268,7 +284,7 @@ de juego (rollback).
 
 1. Validación en Windows (§9) y publicación de resultados en `docs/QUICK-RESUME-TESTING.md`.
 2. ~~Botón «Hibernar»~~: implementado (§5.6); falta validarlo en Windows (§9.10).
-3. Adaptador PCSX2 por PINE (B), con prueba real.
+3. ~~Adaptador PCSX2 por PINE~~: implementado (§5.7); falta la prueba con PCSX2 real (§9.11).
 4. Modo compatibilidad de foco/overlay configurable por juego y notificaciones nativas (toasts).
 5. Volumen por aplicación (`IAudioSessionManager2`) si se demuestra útil.
 6. Bandeja por eventos del agente en lugar de sondeo.

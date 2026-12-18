@@ -25,7 +25,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nova_core::library::LaunchSpec;
 
-use super::{sha256_file, EmuProfile, EmulatorAdapter, SavedState};
+use super::{sha256_file, EmuProfile, EmulatorAdapter, QuitRequest, SavedState};
 
 pub struct RetroArch;
 
@@ -365,7 +365,8 @@ impl EmulatorAdapter for RetroArch {
         core_check(p)
     }
 
-    fn launch_spec(&self, p: &EmuProfile, state_dir: &Path, slot: u32) -> LaunchSpec {
+    fn launch_spec(&self, p: &EmuProfile, state_dir: &Path, resume: Option<&SavedState>) -> LaunchSpec {
+        let slot = resume.map(|s| s.slot).unwrap_or(1);
         let nova_cfg = state_dir.join("nova.cfg");
         // Si no se puede escribir, RetroArch arrancará con su configuración normal y el guardado
         // fallará de forma visible en `save_state` (no se finge éxito).
@@ -420,14 +421,14 @@ impl EmulatorAdapter for RetroArch {
         Err(format!("RetroArch no escribió el estado en {} dentro de {} s.", state_dir.display(), timeout.as_secs()))
     }
 
-    fn request_quit(&self, p: &EmuProfile) -> Result<(), String> {
+    fn request_quit(&self, p: &EmuProfile) -> Result<QuitRequest, String> {
         // RetroArch moderno pide confirmar el cierre (`quit_press_twice`, activo por defecto en la
         // configuración del usuario): un segundo QUIT lo confirma. Si ya se cerró con el primero,
         // el segundo datagrama UDP no llega a nadie y no tiene efecto.
         send(p.command_port, "QUIT", false)?;
         std::thread::sleep(Duration::from_millis(300));
         let _ = send(p.command_port, "QUIT", false);
-        Ok(())
+        Ok(QuitRequest::Sent)
     }
 
     fn wait_running(&self, p: &EmuProfile, timeout: Duration) -> Result<(), String> {
@@ -517,7 +518,13 @@ mod tests {
         assert_eq!(p.command_port, 55400);
         assert_eq!(p.user_appendconfig.as_deref(), Some("mine.cfg"));
         let sdir = dir.path().join("s1");
-        let LaunchSpec::Executable { args, .. } = RetroArch.launch_spec(&p, &sdir, 2) else { panic!() };
+        let LaunchSpec::Executable { args, .. } = RetroArch.launch_spec(
+            &p,
+            &sdir,
+            Some(&SavedState { path: String::new(), slot: 2, size: 0, sha256: String::new(), saved_at: 0 }),
+        ) else {
+            panic!()
+        };
         assert!(args[1].starts_with("mine.cfg|"));
         assert!(!args.iter().any(|a| a == "-e"));
         let written = fs::read_to_string(sdir.join("nova.cfg")).unwrap();
