@@ -16,20 +16,20 @@ fn engine(data: &Path) -> Arc<Engine> {
     Engine::new(dirs, db, vec![Arc::new(SteamProvider::with_root(data.join("no-steam")))])
 }
 
-/// Argumentos para que la copia de `sleep` duerma 120 s. Con coreutils multillamada (uutils, p. ej.
-/// Ubuntu 26.04) el binario elige la utilidad por el nombre del ejecutable: renombrado como el juego
-/// no sabe qué hacer, así que se le indica `sleep` como primer argumento.
-fn sleep_args(exe: &Path) -> Vec<String> {
-    let works = std::process::Command::new(exe).arg("0").status().is_ok_and(|s| s.success());
-    if works {
-        vec!["120".into()]
-    } else {
-        assert!(
-            std::process::Command::new(exe).args(["sleep", "0"]).status().is_ok_and(|s| s.success()),
-            "la copia de /bin/sleep no funciona ni como sleep ni como coreutils multillamada"
-        );
-        vec!["sleep".into(), "120".into()]
+/// Pone en `exe` un proceso que duerme 120 s y devuelve sus argumentos. Normalmente es una copia de
+/// `sleep`; con coreutils multillamada (uutils, p. ej. Ubuntu 26.04) el binario elige la utilidad por
+/// su nombre y, renombrado como el juego, no arranca. Entonces se usa una copia de `python3` que
+/// duerme: también es un único proceso dentro de la carpeta del juego y con su nombre.
+fn install_sleeper(exe: &Path) -> Vec<String> {
+    fs::copy("/bin/sleep", exe).unwrap();
+    // `NOVA_TEST_PY_SLEEPER=1` fuerza la alternativa para probarla en un sistema con GNU coreutils.
+    if std::env::var_os("NOVA_TEST_PY_SLEEPER").is_none()
+        && std::process::Command::new(exe).arg("0").stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
+    {
+        return vec!["120".into()];
     }
+    fs::copy("/usr/bin/python3", exe).unwrap();
+    vec!["-I".into(), "-c".into(), "import time; time.sleep(120)".into()]
 }
 
 /// Copia `sleep` a `<root>/Games/<name>/<name>` y lo registra como juego personalizado.
@@ -38,8 +38,8 @@ async fn add_game(e: &Arc<Engine>, root: &Path, name: &str) -> String {
     let dir = root.join("Games").join(name);
     fs::create_dir_all(&dir).unwrap();
     let exe = dir.join(name);
-    fs::copy("/bin/sleep", &exe).unwrap();
-    let launch = nova_core::library::LaunchSpec::Executable { path: exe.display().to_string(), args: sleep_args(&exe), working_dir: None };
+    let args = install_sleeper(&exe);
+    let launch = nova_core::library::LaunchSpec::Executable { path: exe.display().to_string(), args, working_dir: None };
     let dir_s = dir.display().to_string();
     let id = e
         .with_db(|db| {
