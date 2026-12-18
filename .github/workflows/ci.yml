@@ -57,6 +57,8 @@ jobs:
           audio_driver = "null"
           gamemode_enable = "false"
           video_driver = "gl"
+          libretro_directory = "/usr/lib/x86_64-linux-gnu/libretro"
+          libretro_info_path = "/usr/share/libretro/info"
           EOF
       - name: QRE con RetroArch real
         run: |
