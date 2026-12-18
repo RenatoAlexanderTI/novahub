@@ -94,6 +94,30 @@ export interface Session {
   resume_median_ms: number | null;
   lifecycle: Lifecycle;
   resume_stage: ResumeStage | null;
+  /** Continuidad ante suspensión/hibernación/apagado de Windows (QR-S). */
+  continuity?: Continuity | null;
+  continuity_at?: number | null;
+}
+
+export type Continuity = "SYSTEM_SUSPENDED" | "PRESERVED" | "LOST" | "RECOVERY_FAILED";
+export type ResourceProfile = "BALANCED" | "PERFORMANCE" | "CAPACITY";
+export type StartupMode = "OFF" | "AGENT" | "TRAY" | "HUB";
+export interface VolumeState { level: number; muted: boolean }
+
+/** Nivel de continuidad y lo que garantiza (tabla honesta del agente). */
+export interface ContinuityTier { tier: string; label: string; survives: ("SWITCH" | "SLEEP" | "HIBERNATE" | "SHUTDOWN")[]; note: string }
+
+export interface PowerEvent { id: number; at: number; kind: string; boot_time: number | null; detail: Record<string, unknown> | null }
+
+export interface PowerState {
+  phase: "NORMAL" | "SYSTEM_SUSPENDING" | "RECONCILING";
+  capabilities: { hibernate_enabled: boolean | null; fast_startup: boolean | null; platform: string };
+  boot_time: number | null;
+  suspended_in_memory: number;
+  checkpoints: number;
+  last_recovery: { scenario: string; at: number; checked: number; preserved: number; lost: number } | null;
+  events: PowerEvent[];
+  tiers: ContinuityTier[];
 }
 
 /** Resultado de la coordinación de primer plano que hace la interfaz tras reanudar o «Ir al juego». */
@@ -154,6 +178,8 @@ export interface QuickResumeState {
     commit_headroom_bytes: number | null;
     safety_margin_bytes: number;
     default_launch_reserve_bytes: number;
+    /** Perfil de recursos (margen exigido antes de suspender otro juego). */
+    profile?: ResourceProfile;
   };
   suspended_totals: {
     working_set: number | null;
@@ -231,6 +257,8 @@ export interface QrGameCompat {
   reevaluations: number[];
   verifier: number;
   policy_block: string | null;
+  /** «No suspender nunca» (preferencia del usuario). */
+  never?: boolean;
 }
 
 export interface SessionEvent { at: number; from_state: SessionState | null; to_state: SessionState | null; detail: string | null }
@@ -423,6 +451,13 @@ export type NovaRequest =
   | { method: "switcher_show" }
   | { method: "qr_set_max_suspended"; params: { value: number } }
   | { method: "qr_set_deep"; params: { enabled: boolean } }
+  | { method: "qr_set_resource_profile"; params: { profile: ResourceProfile } }
+  | { method: "qr_set_never"; params: { game_id: string; never: boolean } }
+  | { method: "power_state" }
+  | { method: "volume_get" }
+  | { method: "volume_set"; params: { level?: number; delta?: number; muted?: boolean } }
+  | { method: "startup_config" }
+  | { method: "startup_set"; params: { mode: StartupMode } }
   | { method: "qr_reset_game_compat"; params: { game_id: string } }
   | { method: "qr_game_compat"; params: { game_id: string } }
   | { method: "switcher_config" }
@@ -439,6 +474,8 @@ export type NovaEvent =
   | { kind: "session_changed"; id: string }
   | { kind: "switcher_requested" }
   | { kind: "hub_requested" }
-  | { kind: "agent_notice"; level: string; message: string };
+  | { kind: "agent_notice"; level: string; message: string }
+  | { kind: "power_changed"; phase: PowerState["phase"] }
+  | { kind: "volume_changed"; level: number; muted: boolean };
 
 export interface ApiError { code: string; message: string; data?: { close_candidate?: CloseCandidate } & Record<string, unknown> }

@@ -12,7 +12,7 @@ import { MetricCard, type MetricTone } from "../components/ui/MetricCard";
 import { Modal } from "../components/ui/Modal";
 import { NavZone, focusable } from "../nav";
 import { anticheatOf, bytes, relative } from "../lib/format";
-import { BUSY, STAGE_LABEL, TIER_LABEL, VISIBLE_LABEL, persistenceNote, visibleState } from "../lib/sessions";
+import { BUSY, STAGE_LABEL, TIER_LABEL, VISIBLE_LABEL, continuityNote, persistenceNote, visibleState } from "../lib/sessions";
 import { play } from "../lib/sound";
 import { request, shell } from "../lib/transport";
 import type { Capacity, Session, SessionEvent } from "../lib/types";
@@ -285,6 +285,7 @@ function SessionPanel({
             {s.resume_stage && s.state === "RUNNING" && s.resume_stage !== "FOREGROUND_CONFIRMED" && <> · {STAGE_LABEL[s.resume_stage]}</>}
           </p>
           <p className="spanel__persist">{persistenceNote(s)}</p>
+          {continuityNote(s) && <p className="spanel__persist">{continuityNote(s)}</p>}
           {s.state === "SUSPENDED" && (s.hidden_windows?.length ?? 0) > 0 && (
             <p className="spanel__persist">
               Oculto de Alt+Tab y de la barra de tareas · {s.hidden_windows!.length} {s.hidden_windows!.length === 1 ? "ventana" : "ventanas"}

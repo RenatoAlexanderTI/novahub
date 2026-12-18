@@ -309,6 +309,52 @@ html.is-switcher #root {
 .sw-detail__tier svg { color: var(--amber); }
 .sw-detail__facts { font-variant-numeric: tabular-nums; }
 .sw-detail__note { color: var(--text-3); }
+.sw-detail__continuity { color: var(--text-2); }
+.sw-detail__continuity.is-preserved { color: var(--ok); }
+.sw-detail__continuity.is-lost,
+.sw-detail__continuity.is-recovery_failed { color: var(--warn); }
+
+/* ── volumen (OSD) ──────────────────────────────────────── */
+
+.sw-osd {
+  position: fixed;
+  top: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 260px;
+  padding: 10px 16px;
+  border: 1px solid var(--edge-strong);
+  border-radius: var(--r-lg);
+  background: var(--sky-2);
+  color: var(--text);
+  box-shadow: var(--shadow-pop);
+  animation: sw-osd-in var(--t-fast) var(--ease-out);
+}
+.sw-osd--error { color: var(--warn); max-width: 60vw; }
+.sw-osd__bar {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--edge-strong);
+  overflow: hidden;
+}
+.sw-osd__fill {
+  display: block;
+  height: 100%;
+  background: var(--text);
+  transition: width var(--t-fast) var(--ease-out);
+}
+.sw-osd__value { min-width: 4.5ch; text-align: right; font-size: var(--fs-meta); color: var(--text-2); }
+@keyframes sw-osd-in {
+  from { opacity: 0; transform: translate(-50%, -6px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sw-osd, .sw-osd__fill { animation: none; transition: none; }
+}
 
 /* ── leyenda ────────────────────────────────────────────── */
 
