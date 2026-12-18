@@ -537,6 +537,40 @@ fn saved_state_of(s: &Session) -> Option<SavedState> {
     })
 }
 
+/// Copia verificada del estado en el almacén de checkpoints (QR-P).
+fn commit_checkpoint(
+    store: &nova_restore::checkpoint::CheckpointStore,
+    saved: &SavedState,
+    session_id: String,
+    game_id: Option<String>,
+    game_name: String,
+    adapter: &str,
+) -> Result<(), String> {
+    use nova_restore::checkpoint::{has_room_for, CheckpointManifest, MANIFEST_VERSION};
+    let src = std::path::Path::new(&saved.path);
+    let file = src.file_name().map(|f| f.to_string_lossy().to_string()).ok_or("ruta de estado sin nombre de archivo")?;
+    let _ = std::fs::create_dir_all(store.dir());
+    if let Some(d) = nova_memory::sample(store.dir()).disk {
+        if !has_room_for(saved.size, d.free_bytes) {
+            return Err(format!("no hay espacio suficiente en disco ({} MB libres)", d.free_bytes / (1024 * 1024)));
+        }
+    }
+    let m = CheckpointManifest {
+        version: MANIFEST_VERSION,
+        session_id,
+        game_id,
+        game_name,
+        adapter: adapter.to_string(),
+        slot: saved.slot,
+        file,
+        bytes: saved.size,
+        sha256: saved.sha256.clone(),
+        saved_at: saved.saved_at,
+        nova_version: crate::VERSION.to_string(),
+    };
+    store.commit(src, &m).map(|_| ()).map_err(|e| e.to_string())
+}
+
 fn checkpoint_present(c: &Checkpoint) -> bool {
     std::fs::metadata(&c.path).map(|m| m.len() == c.bytes).unwrap_or(false)
 }
@@ -746,6 +780,11 @@ impl Engine {
 
     fn session_dir(&self, id: &SessionId) -> PathBuf {
         self.dirs.root.join("sessions").join(id.as_str())
+    }
+
+    /// Almacén de checkpoints persistentes de la sesión (`<datos>/checkpoints/<sesión>`).
+    pub(crate) fn checkpoint_store(&self, id: &SessionId) -> nova_restore::checkpoint::CheckpointStore {
+        nova_restore::checkpoint::CheckpointStore::at(self.dirs.checkpoints_dir().join(id.as_str()))
     }
 
     /// Límite manual de sesiones en memoria; `None` = automático según recursos medidos.
@@ -2127,9 +2166,15 @@ impl Engine {
         self.set_state(&mut s, SessionState::Capturing, Some("Guardando estado del emulador"))?;
         let dir = self.session_dir(&s.id);
         let (p, ids) = (Arc::clone(&self.platform), proc_ids(&s));
+        let store = self.checkpoint_store(&s.id);
+        let (sid, gid, gname, adapter_id) =
+            (s.id.to_string(), s.game_id.as_ref().map(|g| g.to_string()), s.game_name.clone(), adapter.id());
         let res = blocking(move || {
             let saved = adapter.save_state(&profile, &dir, QRE_SAVE_TIMEOUT)?;
             emulators::verify_state(&saved)?;
+            // QR-P: copia verificada y manifiesto en el almacén de checkpoints. Si falla (p. ej.
+            // sin espacio), el estado del emulador sigue siendo válido: se avisa, no se pierde.
+            let durable = commit_checkpoint(&store, &saved, sid, gid, gname, adapter_id);
             let _ = adapter.request_quit(&profile);
             let deadline = Instant::now() + Duration::from_secs(10);
             let mut exited = false;
@@ -2140,11 +2185,11 @@ impl Engine {
                 }
                 std::thread::sleep(Duration::from_millis(200));
             }
-            Ok::<_, String>((saved, exited))
+            Ok::<_, String>((saved, exited, durable))
         })
         .await?;
         match res {
-            Ok((saved, exited)) => {
+            Ok((saved, exited, durable)) => {
                 s.checkpoint = Some(Checkpoint {
                     path: saved.path.clone(),
                     bytes: saved.size,
@@ -2153,7 +2198,16 @@ impl Engine {
                     saved_at: saved.saved_at,
                 });
                 s.captured_at = Some(now());
-                s.detail = (!exited).then(|| format!("Estado guardado, pero {label} no se cerró solo: ciérralo para liberar memoria."));
+                let mut warnings = Vec::new();
+                if !exited {
+                    warnings.push(format!("Estado guardado, pero {label} no se cerró solo: ciérralo para liberar memoria."));
+                }
+                if let Err(why) = &durable {
+                    warnings.push(format!(
+                        "No se pudo guardar la copia de seguridad del estado ({why}); el estado del emulador sigue disponible."
+                    ));
+                }
+                s.detail = (!warnings.is_empty()).then(|| warnings.join(" "));
                 if exited {
                     s.processes.clear();
                 }
@@ -2176,7 +2230,26 @@ impl Engine {
         }
         let saved = saved_state_of(&s).ok_or_else(|| ApiError::new("INVALID_STATE", "La sesión no tiene estado guardado."))?;
         let check = saved.clone();
-        if let Err(e) = blocking(move || emulators::verify_state(&check)).await? {
+        let store = self.checkpoint_store(&s.id);
+        let verified = blocking(move || {
+            if emulators::verify_state(&check).is_ok() {
+                return Ok(false);
+            }
+            // QR-P: la copia de trabajo falta o está dañada → se repone desde el almacén si su
+            // copia verificada coincide con el estado de esta sesión.
+            match store.latest_valid() {
+                Some(m) if m.sha256 == check.sha256 => store
+                    .repair_working_copy(&m, std::path::Path::new(&check.path))
+                    .map_err(|e| e.message())
+                    .and_then(|_| emulators::verify_state(&check).map(|_| true)),
+                _ => emulators::verify_state(&check).map(|_| false),
+            }
+        })
+        .await?;
+        if let Ok(true) = verified {
+            tracing::warn!(session = %s.id, "estado del emulador reparado desde el almacén de checkpoints");
+        }
+        if let Err(e) = verified {
             self.fail(&mut s, FailureKind::Corrupt, format!("{e} No se cargará."))?;
             return Err(ApiError::new("CHECKPOINT_CORRUPT", format!("{e} No se cargará.")));
         }
@@ -2531,6 +2604,10 @@ impl Engine {
                     if dir.starts_with(self.dirs.root.join("sessions")) && dir.is_dir() {
                         std::fs::remove_dir_all(&dir).map_err(|e| ApiError::new("IO", format!("No se pudo borrar el estado: {e}")))?;
                     }
+                    // Y su copia verificada en el almacén de checkpoints (QR-P).
+                    self.checkpoint_store(&s.id)
+                        .remove()
+                        .map_err(|e| ApiError::new("IO", format!("No se pudo borrar el checkpoint: {e}")))?;
                     s.checkpoint = None;
                 }
                 s.detail = Some("Descartada por el usuario.".into());

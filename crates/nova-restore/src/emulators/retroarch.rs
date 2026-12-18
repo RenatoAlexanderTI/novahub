@@ -174,6 +174,8 @@ pub fn nova_cfg_text(state_dir: &Path, slot: u32) -> String {
         format!("state_slot = \"{slot}\""),
         // Evita que RetroArch copie estos valores al retroarch.cfg del usuario al salir.
         "config_save_on_exit = \"false\"".into(),
+        // Sin confirmación al salir: NOVA cierra el emulador después de verificar el estado.
+        "quit_press_twice = \"false\"".into(),
         "log_verbosity = \"true\"".into(),
         "log_to_file = \"true\"".into(),
         "log_to_file_timestamp = \"false\"".into(),
@@ -398,7 +400,13 @@ impl EmulatorAdapter for RetroArch {
     }
 
     fn request_quit(&self, p: &EmuProfile) -> Result<(), String> {
-        send(p.command_port, "QUIT", false).map(|_| ())
+        // RetroArch moderno pide confirmar el cierre (`quit_press_twice`, activo por defecto en la
+        // configuración del usuario): un segundo QUIT lo confirma. Si ya se cerró con el primero,
+        // el segundo datagrama UDP no llega a nadie y no tiene efecto.
+        send(p.command_port, "QUIT", false)?;
+        std::thread::sleep(Duration::from_millis(300));
+        let _ = send(p.command_port, "QUIT", false);
+        Ok(())
     }
 
     fn wait_running(&self, p: &EmuProfile, timeout: Duration) -> Result<(), String> {

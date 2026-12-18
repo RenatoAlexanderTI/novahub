@@ -286,7 +286,8 @@ async fn qre_real_retroarch_save_quit_restore() {
     let parts: Vec<&str> = spec.split('|').collect();
     let (ra, core, rom) = (parts[0], parts[1], parts[2]);
     let t = tempfile::tempdir().unwrap();
-    let e = engine(&t.path().join("data"));
+    let data = t.path().join("data");
+    let e = engine(&data);
     let launch =
         nova_core::library::LaunchSpec::Executable { path: ra.into(), args: vec!["-L".into(), core.into(), rom.into()], working_dir: None };
     let id = e
@@ -307,6 +308,19 @@ async fn qre_real_retroarch_save_quit_restore() {
     assert!(saved["checkpoint"]["sha256"].as_str().unwrap().len() == 64);
     assert!(!Path::new(&format!("/proc/{pid}")).exists() || proc_state(pid) == 'Z', "RetroArch cerrado");
 
+    // «Apagado completo»: el agente desaparece y el siguiente arranca en otro arranque de
+    // Windows (boot_time distinto). El estado guardado sigue disponible y verificable.
+    drop(e);
+    {
+        let db = Database::open(&data.join("nova.db")).unwrap();
+        let mut sess = db.sessions().find(&SessionId(sid.clone())).unwrap().unwrap();
+        sess.boot_time = sess.boot_time.map(|b| b - 86_400);
+        db.sessions().save(&sess, Some(sess.state), None, now()).unwrap();
+    }
+    let e = engine(&data);
+    e.reconcile_sessions();
+    assert_eq!(session_of(&e, &id).await["state"], "SAVED", "el checkpoint sobrevive al «apagado»");
+
     // Restaurar = nuevo proceso + carga confirmada por RetroArch.
     let back = e.handle(Request::SessionResume { id: sid.clone() }).await.unwrap();
     assert_eq!(back["state"], "RUNNING", "{back}");
@@ -315,18 +329,37 @@ async fn qre_real_retroarch_save_quit_restore() {
     let ev = e.handle(Request::SessionEvents { id: sid.clone() }).await.unwrap();
     assert!(ev.to_string().contains("confirmado por el emulador"));
 
-    // Guardar otra vez y dañar el archivo: la restauración se niega.
+    // QR-P: guardar otra vez y dañar la copia de trabajo del emulador: se repone desde el
+    // almacén de checkpoints (copia verificada + manifiesto) y la restauración sigue adelante.
     let saved = e.handle(Request::SessionSuspend { id: sid.clone() }).await.unwrap();
     let path = saved["checkpoint"]["path"].as_str().unwrap().to_string();
+    let store = e.checkpoint_store(&nova_core::sessions::SessionId(sid.clone()));
+    let manifest = store.latest_valid().expect("checkpoint verificado en el almacén");
+    assert_eq!(manifest.sha256, saved["checkpoint"]["sha256"].as_str().unwrap());
+    assert_eq!(manifest.adapter, "retroarch");
     let mut bytes = fs::read(&path).unwrap();
     bytes[0] ^= 0xFF;
-    fs::write(&path, bytes).unwrap();
+    fs::write(&path, &bytes).unwrap();
+    let back = e.handle(Request::SessionResume { id: sid.clone() }).await.unwrap();
+    assert_eq!(back["state"], "RUNNING", "reparado desde el almacén: {back}");
+
+    // Si también se daña la copia del almacén, la restauración se niega (nunca se carga un
+    // estado no verificado).
+    let saved = e.handle(Request::SessionSuspend { id: sid.clone() }).await.unwrap();
+    let path = saved["checkpoint"]["path"].as_str().unwrap().to_string();
+    let manifest = store.latest_valid().unwrap();
+    for f in [std::path::PathBuf::from(&path), store.dir().join(&manifest.file)] {
+        let mut bytes = fs::read(&f).unwrap();
+        bytes[0] ^= 0xFF;
+        fs::write(&f, bytes).unwrap();
+    }
     let err = e.handle(Request::SessionResume { id: sid.clone() }).await.unwrap_err();
     assert_eq!(err.code, "CHECKPOINT_CORRUPT");
     let s = session_of(&e, &id).await;
     assert_eq!(s["failure"], "CORRUPT");
     e.handle(Request::SessionDiscard { id: sid, confirm: true }).await.unwrap();
     assert!(!Path::new(&path).exists());
+    assert!(!store.dir().exists(), "descartar borra también el almacén");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
