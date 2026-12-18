@@ -9,12 +9,11 @@ use std::time::Duration;
 
 mod foreground;
 mod pad;
+mod tray;
 
 use nova_core::library::ArtworkKind;
 use nova_ipc::{AgentSupervisor, IpcClient, IpcError, Request};
 use serde_json::{json, Value};
-use tauri::menu::{Menu, MenuItem};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tokio::sync::Mutex;
 
@@ -55,6 +54,10 @@ impl AgentLink {
         if let Ok(mut g) = self.last_error.lock() {
             *g = e;
         }
+    }
+
+    async fn is_connected(&self) -> bool {
+        self.client.lock().await.is_some()
     }
 
     fn last_error(&self) -> Option<String> {
@@ -496,6 +499,8 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
             let switcher_only = std::env::args().any(|a| a == "--switcher");
+            // Inicio con Windows en modo bandeja: sin ventana; el agente se conecta igualmente.
+            let tray_only = std::env::args().any(|a| a == "--tray");
             create_switcher(&handle)?;
             // NOVA HUB abre en pantalla completa (sin bordes) salvo que se desactive en Ajustes;
             // se aplica antes de mostrarla para que no parpadee en ventana.
@@ -504,33 +509,11 @@ pub fn run() {
             }
             if switcher_only {
                 show_switcher(&handle);
-            } else {
+            } else if !tray_only {
                 show_main(&handle);
             }
 
-            let open = MenuItem::with_id(app, "open", "Abrir NOVA", true, None::<&str>)?;
-            let switcher = MenuItem::with_id(app, "switcher", "Mostrar Switcher", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Salir de la interfaz", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &switcher, &quit])?;
-            let mut tray = TrayIconBuilder::with_id("nova")
-                .tooltip("NOVA HUB")
-                .menu(&menu)
-                .show_menu_on_left_click(false)
-                .on_menu_event(|app, ev| match ev.id().as_ref() {
-                    "open" => show_main(app),
-                    "switcher" => show_switcher(app),
-                    "quit" => app.exit(0),
-                    _ => {}
-                })
-                .on_tray_icon_event(|tray, ev| {
-                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev {
-                        show_main(tray.app_handle());
-                    }
-                });
-            if let Some(icon) = app.default_window_icon() {
-                tray = tray.icon(icon.clone());
-            }
-            tray.build(app)?;
+            tray::build(app)?;
 
             // Mando en la interfaz: XInput nativo (la API Gamepad de WebView2 no es fiable).
             pad::start(handle.clone());

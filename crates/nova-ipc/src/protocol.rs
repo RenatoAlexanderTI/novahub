@@ -153,6 +153,22 @@ pub enum Request {
     /// Continuidad ante suspensión/hibernación de Windows: fase, configuración de energía,
     /// último resultado de recuperación, diario y niveles de Quick Resume.
     PowerState,
+    /// Volumen maestro del dispositivo de salida predeterminado de Windows.
+    VolumeGet,
+    /// Cambia el volumen: `level` absoluto (0–1) o `delta` relativo; `muted` opcional.
+    VolumeSet {
+        #[serde(default)]
+        level: Option<f32>,
+        #[serde(default)]
+        delta: Option<f32>,
+        #[serde(default)]
+        muted: Option<bool>,
+    },
+    /// Cómo arranca NOVA con Windows (`OFF`, `AGENT`, `TRAY`, `HUB`).
+    StartupConfig,
+    StartupSet {
+        mode: String,
+    },
     /// Estado de las bibliotecas de las cuentas (Steam, Epic): conexión y última sincronización.
     LibraryAccounts,
     /// Sincroniza la biblioteca de las cuentas (y vuelve a escanear lo instalado). `force`: ignora
@@ -246,6 +262,11 @@ pub enum Event {
     /// Cambió la fase de energía (`NORMAL`, `SYSTEM_SUSPENDING`, `RECONCILING`).
     PowerChanged {
         phase: String,
+    },
+    /// Cambió el volumen del sistema desde NOVA (la UI muestra el OSD).
+    VolumeChanged {
+        level: f32,
+        muted: bool,
     },
 }
 

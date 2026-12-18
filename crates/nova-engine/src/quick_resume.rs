@@ -143,7 +143,7 @@ pub struct LiveMem {
     pub cpu_ms_while_suspended: Option<u64>,
 }
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, ApiError> {
+pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, ApiError> {
     tokio::task::spawn_blocking(f).await.map_err(|e| ApiError::new("INTERNAL", e.to_string()))
 }
 

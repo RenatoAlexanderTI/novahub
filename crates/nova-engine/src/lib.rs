@@ -88,6 +88,8 @@ pub struct Engine {
     power: Mutex<recovery::PowerTrack>,
     hotkey: Mutex<Option<Arc<dyn switcher::HotkeyService>>>,
     pad: Mutex<Option<Arc<dyn switcher::PadComboService>>>,
+    /// Volumen e inicio con Windows (implementado por el agente). Ver `system`.
+    system: Mutex<Option<Arc<dyn system::SystemService>>>,
     /// Biblioteca universal (cuentas, instalaciones pedidas, vigilancia de cambios).
     library: library::LibraryCtx,
 }
@@ -149,6 +151,7 @@ impl Engine {
             power: Mutex::new(recovery::PowerTrack::default()),
             hotkey: Mutex::new(None),
             pad: Mutex::new(None),
+            system: Mutex::new(None),
             library: library::LibraryCtx::default(),
         });
         e.refresh_live_count();
@@ -430,6 +433,10 @@ impl Engine {
             Request::QrGameCompat { game_id } => self.game_compat(GameId(game_id)),
             Request::QrSetNever { game_id, never } => self.set_never_suspend(GameId(game_id), never),
             Request::PowerState => self.power_state(),
+            Request::VolumeGet => self.volume_get().await,
+            Request::VolumeSet { level, delta, muted } => self.volume_set(level, delta, muted).await,
+            Request::StartupConfig => self.startup_get().await,
+            Request::StartupSet { mode } => self.startup_set(&mode).await,
             Request::ArtworkPath { id, kind } => {
                 let p = self.with_db(|db| db.library().artwork_path(&GameId(id), kind))?;
                 Ok(json!(p.filter(|p| Path::new(p).is_file())))
@@ -551,6 +558,7 @@ mod quick_resume;
 pub mod recovery;
 pub mod secrets;
 mod switcher;
+pub mod system;
 pub use quick_resume::{hide_windows, plan_hide, recover_window, unhide_windows, SessionView, UnhideReport, WindowOutcome, BACKGROUND_MSG};
 pub use switcher::{HotkeyService, HotkeyStatus, PadComboService, PadStatus, SETTING_HOTKEY, SETTING_PAD_COMBO};
 

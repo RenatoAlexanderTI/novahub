@@ -28,6 +28,8 @@ mod hotkey;
 mod padcombo;
 #[cfg(any(windows, nova_check_windows))]
 mod power;
+#[cfg(any(windows, nova_check_windows))]
+mod system;
 
 /// Interfaces de NOVA conectadas (suscripciones con `ui: true`).
 static UI_CLIENTS: AtomicUsize = AtomicUsize::new(0);
@@ -212,6 +214,9 @@ async fn main() {
     // Suspensión/hibernación de Windows → coordinador de recuperación (QR-S).
     #[cfg(any(windows, nova_check_windows))]
     power::start(Arc::clone(&engine));
+    // Volumen (Core Audio) e inicio con Windows (clave Run del usuario).
+    #[cfg(any(windows, nova_check_windows))]
+    engine.set_system_service(system::WinSystem::new(ui_path()));
 
     // Atajo global del Switcher (D5).
     #[cfg(any(windows, nova_check_windows))]
