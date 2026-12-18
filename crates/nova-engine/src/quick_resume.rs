@@ -95,6 +95,9 @@ fn setting_peak(game: &GameId) -> String {
 fn setting_blocked(game: &GameId) -> String {
     format!("qr.blocked.{game}")
 }
+fn setting_never(game: &GameId) -> String {
+    format!("qr.never.{game}")
+}
 
 /// Lo que la UI recibe por cada sesión.
 #[derive(Debug, Clone, Serialize)]
@@ -1446,7 +1449,7 @@ impl Engine {
         let (launch_reserve, reserve_basis) = self.launch_reserve(next, freeing.is_some());
         let deep = self.deep_suspend();
         let user_blocked = s.game_id.as_ref().is_some_and(|g| {
-            matches!(self.with_db(|db| db.settings().get(&format!("qr.never.{g}"))), Ok(Some(_)))
+            matches!(self.with_db(|db| db.settings().get(&setting_never(g))), Ok(Some(_)))
         });
         let (p, probe, root) = (Arc::clone(&self.platform), s.clone(), self.dirs.root.clone());
         let known_ac = !anticheat.is_empty();
@@ -2217,6 +2220,8 @@ impl Engine {
     pub(crate) async fn switch_to(self: &Arc<Self>, target: GameId, confirm_qr0: bool) -> ApiResult {
         let _op = self.qr_op.lock().await;
         let mut previous = Value::Null;
+        // Sesión que este cambio suspendió: si el destino no llega a abrirse, se reanuda (R1).
+        let mut suspended_here: Option<SessionId> = None;
         let freeing = self
             .with_db(|db| db.sessions().live_for_game(&target))?
             .filter(|t| t.tier == SessionTier::Qr1 && t.state == SessionState::Suspended)
@@ -2242,7 +2247,10 @@ impl Engine {
                     previous = json!({ "session_id": cur.id, "action": "left_running" });
                 } else {
                     match self.suspend_locked(cur.clone(), freeing.as_ref(), Some(&target)).await {
-                        Ok(v) => previous = json!({ "session_id": cur.id, "action": "suspended", "session": v }),
+                        Ok(v) => {
+                            suspended_here = Some(cur.id.clone());
+                            previous = json!({ "session_id": cur.id, "action": "suspended", "session": v });
+                        }
                         Err(e) if PERMANENT_BLOCKS.contains(&e.code.as_str()) || e.code == "SUSPEND_FAILED" && !confirm_qr0 => {
                             // Acaba de resultar no compatible: el usuario decide si seguir.
                             return Err(ApiError::new("CONFIRM_QR0", format!("{} {}", e.message, qr0_msg(None))));
@@ -2255,8 +2263,41 @@ impl Engine {
                 }
             }
         }
-        let launched = self.launch_locked(target).await?;
+        let launched = match self.launch_locked(target).await {
+            Ok(v) => v,
+            Err(e) => return Err(self.rollback_switch(e, suspended_here).await),
+        };
         Ok(json!({ "previous": previous, "target": launched }))
+    }
+
+    /// R1: el juego destino no se abrió después de suspender el activo. Se reanuda el juego que
+    /// este cambio suspendió (todo o nada a nivel de «cambiar de juego») y el error lo indica, para
+    /// que el usuario no se quede sin ningún juego en marcha.
+    async fn rollback_switch(self: &Arc<Self>, mut err: ApiError, suspended_here: Option<SessionId>) -> ApiError {
+        let Some(id) = suspended_here else { return err };
+        let restored = match self.load_session(&id) {
+            Ok(s) if s.state == SessionState::Suspended => match self.resume_locked(s).await {
+                Ok(_) => true,
+                Err(re) => {
+                    tracing::warn!(session = %id, code = %re.code, "cambio de juego: no se pudo reanudar el juego anterior");
+                    false
+                }
+            },
+            _ => false,
+        };
+        tracing::warn!(session = %id, restored, code = %err.code, "cambio de juego: el destino no se abrió");
+        err.message = if restored {
+            format!("{} Se reanudó el juego anterior.", err.message)
+        } else {
+            format!("{} El juego anterior sigue suspendido: puedes reanudarlo desde Quick Resume.", err.message)
+        };
+        let mut data = err.data.take().unwrap_or_else(|| json!({}));
+        if let Some(o) = data.as_object_mut() {
+            o.insert("previous_session".into(), json!(id));
+            o.insert("previous_restored".into(), json!(restored));
+        }
+        err.data = Some(data);
+        err
     }
 
     // ------------------------------------------------------------ cerrar / descartar
@@ -2850,9 +2891,23 @@ impl Engine {
     }
 
     /// `qr_game_compat`: estado de compatibilidad y historial completo (más reciente primero).
+    /// R5: preferencia del usuario «no suspender nunca este juego» (`qr.never.<juego>`). La lee
+    /// `suspend_locked` (bloqueo `USER_BLOCKED` en el preflight); el juego sigue en seguimiento.
+    pub(crate) fn set_never_suspend(&self, game: GameId, never: bool) -> ApiResult {
+        let key = setting_never(&game);
+        if never {
+            self.with_db(|db| db.settings().set(&key, "1"))?;
+        } else {
+            self.with_db(|db| db.settings().delete(&key))?;
+        }
+        tracing::info!(game = %game, never, "Quick Resume: preferencia «no suspender nunca»");
+        Ok(json!({ "game_id": game, "never": never }))
+    }
+
     pub(crate) fn game_compat(&self, game: GameId) -> ApiResult {
         let h = self.compat_history(&game);
         let blocked = self.with_db(|db| db.settings().get(&setting_blocked(&game)))?;
+        let never = self.with_db(|db| db.settings().get(&setting_never(&game)))?.is_some();
         let mut attempts = h.attempts.clone();
         attempts.reverse();
         Ok(json!({
@@ -2862,6 +2917,7 @@ impl Engine {
             "reevaluations": h.reevaluations,
             "verifier": qr_compat::VERIFIER_VERSION,
             "policy_block": blocked,
+            "never": never,
         }))
     }
 

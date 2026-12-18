@@ -95,6 +95,12 @@ impl AgentLink {
 fn error_json(e: IpcError) -> Value {
     match e {
         IpcError::Api(api) => json!(api),
+        IpcError::ProtocolMismatch { agent, client } => json!({
+            "code": "PROTOCOL_MISMATCH",
+            "message": format!(
+                "NOVA Agent en ejecución es de otra versión (protocolo {agent}; esta interfaz usa el {client}) y tiene juegos activos. Ciérralos o reanúdalos y vuelve a abrir NOVA para actualizar el agente."
+            ),
+        }),
         other => json!({ "code": "AGENT_UNAVAILABLE", "message": other.to_string() }),
     }
 }

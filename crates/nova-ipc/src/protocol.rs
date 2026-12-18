@@ -3,7 +3,9 @@ use nova_providers::custom::CustomGameInput;
 use serde::{Deserialize, Serialize};
 
 /// Se incrementa con cada cambio incompatible del protocolo.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
+// Historial: 1 = NOVA 0.2. 2 = NOVA 2.0 (energía/recuperación, inicio con Windows, volumen,
+// `qr_set_never`; los clientes comprueban la versión al conectar con `IpcClient::check_protocol`).
 
 /// Nombre del socket local (en Windows: `\\.\pipe\nova-agent-v1`).
 pub const SOCKET_NAME: &str = "nova-agent-v1";
@@ -77,6 +79,8 @@ pub enum Request {
     QrResetGameCompat { game_id: String },
     /// Estado de compatibilidad de Quick Resume de un juego y su historial de intentos.
     QrGameCompat { game_id: String },
+    /// «No suspender nunca este juego» (preferencia del usuario; el juego sigue en seguimiento).
+    QrSetNever { game_id: String, never: bool },
     /// Estado de las bibliotecas de las cuentas (Steam, Epic): conexión y última sincronización.
     LibraryAccounts,
     /// Sincroniza la biblioteca de las cuentas (y vuelve a escanear lo instalado). `force`: ignora

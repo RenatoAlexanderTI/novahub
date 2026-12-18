@@ -78,11 +78,18 @@ fn mods_of(h: &Hotkey) -> u32 {
 }
 
 /// Permite que la ventana del Switcher pase al primer plano: el proceso que recibe el atajo
-/// tiene ese derecho y lo cede.
-pub fn allow_foreground() {
-    // SAFETY: llamada sin punteros. ASFW_ANY = -1.
-    unsafe {
-        AllowSetForegroundWindow(u32::MAX);
+/// tiene ese derecho y lo cede **solo** a los procesos de la interfaz (R2). Los PID vienen del
+/// propio canal (`ServerConn::peer_pid`, verificado por Windows) o del proceso que el agente
+/// acaba de lanzar; nunca se usa `ASFW_ANY`, que daría el derecho a cualquier proceso.
+pub fn allow_foreground(pids: &[u32]) {
+    for &pid in pids {
+        if pid == 0 || pid == u32::MAX {
+            continue;
+        }
+        // SAFETY: llamada sin punteros.
+        unsafe {
+            AllowSetForegroundWindow(pid);
+        }
     }
 }
 

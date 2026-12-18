@@ -576,3 +576,53 @@ async fn compatibility_classification_end_to_end() {
     kill(s["processes"][0]["pid"].as_u64().unwrap());
     let _ = (ga, gb);
 }
+
+/// R1: si el juego destino no llega a abrirse, el juego que el cambio suspendió se reanuda y el
+/// error lo dice (el usuario nunca se queda sin juego en marcha).
+#[tokio::test(flavor = "multi_thread")]
+async fn switch_rolls_back_when_the_target_fails_to_launch() {
+    let t = tempfile::tempdir().unwrap();
+    let e = engine(&t.path().join("data"));
+    let a = add_game(&e, t.path(), "alpha").await;
+    let b = add_game(&e, t.path(), "broken").await;
+    // El ejecutable del destino desaparece después de registrarlo: el lanzamiento fallará.
+    fs::remove_file(t.path().join("Games").join("broken").join("broken")).unwrap();
+
+    e.handle(Request::GameLaunch { id: a.clone() }).await.unwrap();
+    let sa = wait_state(&e, &a, "RUNNING").await;
+    let pid_a = sa["processes"][0]["pid"].as_u64().unwrap();
+
+    let err = e.handle(Request::SwitchTo { game_id: b.clone(), confirm_qr0: false }).await.unwrap_err();
+    let data = err.data.clone().expect("el error informa del juego anterior");
+    assert_eq!(data["previous_restored"], true, "{err:?}");
+    assert_eq!(data["previous_session"], sa["id"]);
+    assert!(err.message.contains("Se reanudó el juego anterior"), "{}", err.message);
+    let sa = session_of(&e, &a).await;
+    assert_eq!(sa["state"], "RUNNING");
+    assert_eq!(proc_state(pid_a), 'S', "alpha vuelve a ejecutarse");
+    assert_eq!(qr(&e).await["native_suspended"], 0);
+    kill(pid_a);
+}
+
+/// R5: «no suspender nunca» se guarda, se informa y bloquea la suspensión sin cerrar el juego.
+#[tokio::test(flavor = "multi_thread")]
+async fn never_suspend_preference_blocks_suspension() {
+    let t = tempfile::tempdir().unwrap();
+    let e = engine(&t.path().join("data"));
+    let a = add_game(&e, t.path(), "alpha").await;
+    let r = e.handle(Request::QrSetNever { game_id: a.clone(), never: true }).await.unwrap();
+    assert_eq!(r["never"], true);
+    assert_eq!(e.handle(Request::QrGameCompat { game_id: a.clone() }).await.unwrap()["never"], true);
+
+    e.handle(Request::GameLaunch { id: a.clone() }).await.unwrap();
+    let sa = wait_state(&e, &a, "RUNNING").await;
+    let pid_a = sa["processes"][0]["pid"].as_u64().unwrap();
+    let err = e.handle(Request::SessionSuspend { id: sa["id"].as_str().unwrap().to_string() }).await.unwrap_err();
+    assert_eq!(err.code, "USER_BLOCKED", "{err:?}");
+    assert_eq!(proc_state(pid_a), 'S');
+    assert_eq!(session_of(&e, &a).await["state"], "RUNNING");
+
+    e.handle(Request::QrSetNever { game_id: a.clone(), never: false }).await.unwrap();
+    assert_eq!(e.handle(Request::QrGameCompat { game_id: a.clone() }).await.unwrap()["never"], false);
+    kill(pid_a);
+}

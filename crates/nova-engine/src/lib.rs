@@ -427,6 +427,7 @@ impl Engine {
             Request::PadComboSet { combo } => self.set_pad_combo(combo),
             Request::QrResetGameCompat { game_id } => self.reset_game_compat(GameId(game_id)),
             Request::QrGameCompat { game_id } => self.game_compat(GameId(game_id)),
+            Request::QrSetNever { game_id, never } => self.set_never_suspend(GameId(game_id), never),
             Request::ArtworkPath { id, kind } => {
                 let p = self.with_db(|db| db.library().artwork_path(&GameId(id), kind))?;
                 Ok(json!(p.filter(|p| Path::new(p).is_file())))

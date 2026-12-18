@@ -11,6 +11,8 @@
 //! ```
 
 pub mod agent_process;
+#[cfg(windows)]
+mod pipe_security;
 pub mod protocol;
 pub mod transport;
 

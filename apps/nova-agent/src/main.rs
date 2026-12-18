@@ -29,6 +29,13 @@ mod padcombo;
 
 /// Interfaces de NOVA conectadas (suscripciones con `ui: true`).
 static UI_CLIENTS: AtomicUsize = AtomicUsize::new(0);
+/// PID de las interfaces suscritas (los da el canal, no el cliente). Ver `hotkey::allow_foreground`.
+static UI_PIDS: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(any(windows, nova_check_windows))]
+fn ui_pids() -> Vec<u32> {
+    UI_PIDS.lock().map(|v| v.clone()).unwrap_or_default()
+}
 
 /// Ruta de la interfaz para abrirla con el Switcher cuando no hay ninguna ventana de NOVA.
 fn ui_path() -> Option<std::path::PathBuf> {
@@ -79,7 +86,7 @@ async fn on_switcher_hotkey(engine: Arc<Engine>, state: Arc<tokio::sync::Mutex<U
 /// Abre el Switcher (`hub = false`) o la ventana principal de NOVA HUB (`hub = true`).
 async fn on_ui_request(engine: Arc<Engine>, state: Arc<tokio::sync::Mutex<UiSpawn>>, hub: bool) {
     #[cfg(any(windows, nova_check_windows))]
-    hotkey::allow_foreground();
+    hotkey::allow_foreground(&ui_pids());
     engine.emit(if hub { nova_ipc::Event::HubRequested } else { nova_ipc::Event::SwitcherRequested });
     if UI_CLIENTS.load(Ordering::SeqCst) > 0 {
         return;
@@ -126,6 +133,8 @@ async fn on_ui_request(engine: Arc<Engine>, state: Arc<tokio::sync::Mutex<UiSpaw
         }
     };
     tracing::info!(pid = child.id(), hub, "interfaz abierta");
+    #[cfg(any(windows, nova_check_windows))]
+    hotkey::allow_foreground(&[child.id()]);
     for _ in 0..60 {
         tokio::time::sleep(Duration::from_millis(200)).await;
         if UI_CLIENTS.load(Ordering::SeqCst) > 0 {
@@ -314,12 +323,22 @@ async fn serve(engine: Arc<Engine>, mut conn: ServerConn) -> Result<(), IpcError
                 conn.send(&frame).await?;
             }
             ClientFrame::Subscribe { ui } => {
+                let pid = conn.peer_pid();
                 if ui {
                     UI_CLIENTS.fetch_add(1, Ordering::SeqCst);
+                    if let Some(p) = pid {
+                        UI_PIDS.lock().unwrap_or_else(|e| e.into_inner()).push(p);
+                    }
                 }
                 let r = forward_events(engine, conn).await;
                 if ui {
                     UI_CLIENTS.fetch_sub(1, Ordering::SeqCst);
+                    if let Some(p) = pid {
+                        let mut v = UI_PIDS.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(i) = v.iter().position(|x| *x == p) {
+                            v.remove(i);
+                        }
+                    }
                 }
                 return r;
             }

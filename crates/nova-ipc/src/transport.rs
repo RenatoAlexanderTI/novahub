@@ -23,6 +23,9 @@ pub enum IpcError {
     BadFrame(String),
     #[error("{}", .0.message)]
     Api(ApiError),
+    /// El agente en ejecución habla otra versión del protocolo (R4).
+    #[error("NOVA Agent en ejecución usa el protocolo {agent} y esta interfaz el {client}")]
+    ProtocolMismatch { agent: u32, client: u32 },
 }
 
 fn name() -> std::io::Result<interprocess::local_socket::Name<'static>> {
@@ -30,9 +33,21 @@ fn name() -> std::io::Result<interprocess::local_socket::Name<'static>> {
 }
 
 /// Crea el socket del agente. Falla con `AlreadyRunning` si otro agente lo tiene.
+///
+/// En Windows el pipe se crea con una DACL explícita (ADR-0003, R3): solo el usuario que ejecuta
+/// el agente y SYSTEM pueden abrirlo; los accesos por red se deniegan. Si no se puede construir
+/// el descriptor, el agente **no** abre el canal (falla cerrado).
 pub fn bind() -> Result<interprocess::local_socket::tokio::Listener, IpcError> {
     let n = name().map_err(|e| IpcError::Unavailable(e.to_string()))?;
-    ListenerOptions::new().name(n).create_tokio().map_err(|e| {
+    let opts = ListenerOptions::new().name(n);
+    #[cfg(windows)]
+    let opts = {
+        use interprocess::os::windows::local_socket::ListenerOptionsExt;
+        let sd = crate::pipe_security::descriptor()
+            .map_err(|e| IpcError::Unavailable(format!("no se pudo crear el descriptor de seguridad del canal: {e}")))?;
+        opts.security_descriptor(sd)
+    };
+    opts.create_tokio().map_err(|e| {
         if e.kind() == std::io::ErrorKind::AddrInUse {
             IpcError::AlreadyRunning
         } else {
@@ -45,12 +60,21 @@ pub fn bind() -> Result<interprocess::local_socket::tokio::Listener, IpcError> {
 pub struct ServerConn {
     lines: Lines<BufReader<RecvHalf>>,
     send: SendHalf,
+    peer_pid: Option<u32>,
 }
 
 impl ServerConn {
     pub fn new(stream: Stream) -> Self {
+        // PID del cliente según el sistema (no lo declara el cliente): Windows lo da el pipe
+        // (`GetNamedPipeClientProcessId`) y Linux `SO_PEERCRED`.
+        let peer_pid = stream.peer_creds().ok().and_then(|c| c.pid()).and_then(|p| u32::try_from(p).ok());
         let (recv, send) = tokio::io::split(stream);
-        Self { lines: BufReader::new(recv).lines(), send }
+        Self { lines: BufReader::new(recv).lines(), send, peer_pid }
+    }
+
+    /// PID del proceso cliente, verificado por el sistema operativo.
+    pub fn peer_pid(&self) -> Option<u32> {
+        self.peer_pid
     }
 
     /// Lee el siguiente mensaje. `Ok(None)` = el cliente cerró.
@@ -91,6 +115,18 @@ impl IpcClient {
         let stream = Stream::connect(n).await.map_err(|e| IpcError::Unavailable(e.to_string()))?;
         let (recv, send) = tokio::io::split(stream);
         Ok(Self { inner: Mutex::new((BufReader::new(recv).lines(), send)), next_id: AtomicU64::new(1) })
+    }
+
+    /// R4: comprueba que el agente habla la misma versión del protocolo. Un agente residente de
+    /// una versión anterior (p. ej. tras actualizar NOVA) se detecta aquí en lugar de fallar más
+    /// tarde al interpretar un mensaje. Devuelve la respuesta de `agent_info`.
+    pub async fn check_protocol(&self) -> Result<serde_json::Value, IpcError> {
+        let info = self.call(Request::AgentInfo).await?;
+        let agent = info.get("protocol").and_then(serde_json::Value::as_u64).unwrap_or(0) as u32;
+        if agent != crate::protocol::PROTOCOL_VERSION {
+            return Err(IpcError::ProtocolMismatch { agent, client: crate::protocol::PROTOCOL_VERSION });
+        }
+        Ok(info)
     }
 
     pub async fn call(&self, request: Request) -> Result<serde_json::Value, IpcError> {
