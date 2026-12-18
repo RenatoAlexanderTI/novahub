@@ -166,7 +166,8 @@ fn running_identity(ep: &pine::Endpoint) -> Result<(String, String), String> {
 fn copy_atomic(src: &Path, dst: &Path) -> std::io::Result<()> {
     let tmp = dst.with_extension("p2s.tmp");
     fs::copy(src, &tmp)?;
-    fs::File::open(&tmp)?.sync_all()?;
+    // En Windows `sync_all` (FlushFileBuffers) exige el archivo abierto con permiso de escritura.
+    fs::OpenOptions::new().write(true).open(&tmp)?.sync_all()?;
     fs::rename(&tmp, dst)
 }
 
