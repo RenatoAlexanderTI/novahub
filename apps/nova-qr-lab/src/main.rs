@@ -7,6 +7,7 @@
 //!   nova-qr-lab qre <retroarch> <core> <rom>   # guardado/carga con RetroArch
 //!   nova-qr-lab qre-pcsx2 <pcsx2-qt.exe> <iso>  # guardado/carga con PCSX2 por PINE (BIOS y PINE del usuario)
 //!   nova-qr-lab focus                    # recuperación de la ventana y del primer plano (Windows)
+//!   nova-qr-lab overlay                  # «Activación controlada»: minimizar antes de la capa y volver (Windows)
 //!   nova-qr-lab suspend-diag <exe> [--repeat N] [--gap S] [--observe MS]
 //!                                        # diagnóstico hilo a hilo de una suspensión (juego ya abierto)
 //!   nova-qr-lab power prepare|verify <estado.json> [--expect preserved|lost]
@@ -409,7 +410,9 @@ fn focus(r: &mut Report) {
     // Mismo criterio que el motor: se espera la ventana solo si la había al suspender.
     let wait = if hint.is_some() { Duration::from_secs(10) } else { Duration::from_millis(600) };
     let out =
-        nova_engine::recover_window(platform.as_ref(), &pa, pa.last().copied(), hint, wait, &never, &mut |st, _| stages.push(st.key()));
+        nova_engine::recover_window(platform.as_ref(), &pa, pa.last().copied(), hint, wait, STANDARD_CONFIRM, &never, &mut |st, _| {
+            stages.push(st.key())
+        });
     let fg_after = platform.foreground_pid();
     println!(
         "[INFO]  Etapas: {} · ventana {:?} · restaurada {} · responde {:?} · SetForegroundWindow {:?} (error {:?}) · primer plano antes PID {fg_before:?}, después PID {fg_after:?} · {} ms",
@@ -557,8 +560,16 @@ fn hide(r: &mut Report) {
     r.check("Procesos de A reanudados", rep.is_ok(), format!("{rep:?}"));
     let shown = nova_engine::unhide_windows(platform.as_ref(), &hidden, &pa, Duration::ZERO);
     let never = std::sync::atomic::AtomicBool::new(false);
-    let out =
-        nova_engine::recover_window(platform.as_ref(), &pa, pa.last().copied(), main, Duration::from_secs(10), &never, &mut |_, _| {});
+    let out = nova_engine::recover_window(
+        platform.as_ref(),
+        &pa,
+        pa.last().copied(),
+        main,
+        Duration::from_secs(10),
+        STANDARD_CONFIRM,
+        &never,
+        &mut |_, _| {},
+    );
     std::thread::sleep(Duration::from_millis(300));
     r.check(
         "Reanudado: sus ventanas vuelven a Alt+Tab y a la barra de tareas",
@@ -611,6 +622,86 @@ fn hide(r: &mut Report) {
     cleanup(&mut a, &mut b);
 }
 
+/// Confirmación del primer plano del modo estándar (la del motor).
+const STANDARD_CONFIRM: Duration = Duration::from_millis(400);
+
+/// «Activación controlada» con ventanas reales: el juego se minimiza antes de la capa de NOVA (solo
+/// él, nunca otro programa) y vuelve restaurado con la confirmación ampliada del primer plano.
+fn overlay(r: &mut Report) {
+    use nova_engine::window_mode::{minimize_for_overlay, WindowMode, OVERLAY_MINIMIZE_TIMEOUT};
+    use nova_restore::platform::WindowRef;
+    use nova_restore::window::pick_main_window;
+    let platform = native_platform();
+    if !cfg!(windows) {
+        println!("[INFO]  Solo Windows tiene ventanas: aquí solo se comprueba que no se espera ninguna.");
+    }
+    let me = std::env::current_exe().expect("exe");
+    let game = me.parent().expect("dir").join(if cfg!(windows) { "nova-testgame.exe" } else { "nova-testgame" });
+    let base = std::env::temp_dir().join(format!("nova-qr-overlay-{}", std::process::id()));
+    let spawn = |tag: &str| spawn_hidden(&game, &[base.join(tag).to_str().expect("utf8"), "--window"]).expect("lanzar testgame");
+    let (mut a, mut b) = (spawn("a"), spawn("b"));
+    std::thread::sleep(Duration::from_millis(2500));
+    let snap = platform.snapshot();
+    let pa: Vec<u32> = tree::game_tree(&snap, None, &[a.id()]).iter().map(|p| p.pid).collect();
+    let pb: Vec<u32> = tree::game_tree(&snap, None, &[b.id()]).iter().map(|p| p.pid).collect();
+    let wa = pick_main_window(&platform.candidate_windows(&pa), &pa, pa.last().copied(), None);
+    let wb = pick_main_window(&platform.candidate_windows(&pb), &pb, pb.last().copied(), None);
+    let info = |h: isize| platform.window_info(WindowRef(h));
+
+    // 1. Antes de mostrar el Switcher sobre A: A se minimiza; B (otro programa) no se toca.
+    let prep = minimize_for_overlay(platform.as_ref(), &pa, OVERLAY_MINIMIZE_TIMEOUT);
+    println!("[INFO]  Preparación de la capa: {prep:?}");
+    if cfg!(windows) {
+        r.check(
+            "Ventanas de A minimizadas antes de la capa de NOVA",
+            prep.windows >= 1 && prep.minimized == prep.windows,
+            format!("{prep:?}"),
+        );
+        r.check("A minimizada", wa.and_then(|w| info(w.hwnd)).is_some_and(|i| i.iconic), format!("{wa:?}"));
+        r.check("B (otro programa) no se toca", wb.and_then(|w| info(w.hwnd)).is_some_and(|i| i.visible && !i.iconic), format!("{wb:?}"));
+        r.check("Con límite de tiempo", prep.ms <= OVERLAY_MINIMIZE_TIMEOUT.as_millis() as u64 + 200, format!("{} ms", prep.ms));
+    } else {
+        r.check("Sin ventanas: no se espera", prep.windows == 0 && prep.ms < 200, format!("{prep:?}"));
+    }
+
+    // 2. Volver a A (B / Esc en el Switcher): restaurar y pedir el primer plano con la confirmación
+    //    del modo controlado. Lo informado debe coincidir con Windows.
+    let never = std::sync::atomic::AtomicBool::new(false);
+    let confirm = WindowMode::Controlled.focus_confirm();
+    let out = nova_engine::recover_window(
+        platform.as_ref(),
+        &pa,
+        pa.last().copied(),
+        wa.map(|w| w.hwnd),
+        Duration::from_secs(5),
+        confirm,
+        &never,
+        &mut |_, _| {},
+    );
+    if cfg!(windows) {
+        let i = out.window.and_then(|w| info(w.hwnd));
+        r.check("A restaurada (visible y no minimizada)", i.is_some_and(|i| i.visible && !i.iconic), format!("{i:?}"));
+        let real = platform.foreground_pid().is_some_and(|f| pa.contains(&f));
+        let claimed = out.stage == nova_core::sessions::ResumeStage::ForegroundConfirmed;
+        r.check(
+            "El primer plano informado coincide con Windows",
+            claimed == real,
+            format!(
+                "etapa {} · primer plano real del juego: {real} (el laboratorio no es la interfaz: Windows puede negarlo)",
+                out.stage.key()
+            ),
+        );
+    }
+    for p in pa.iter().chain(&pb) {
+        kill_pid(*p);
+    }
+    for k in [&mut a, &mut b] {
+        let _ = k.kill();
+        let _ = k.wait();
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut r = Report { ok: 0, failed: 0 };
@@ -618,6 +709,7 @@ fn main() {
         Some("qr1") => qr1(&mut r),
         Some("focus") => focus(&mut r),
         Some("hide") => hide(&mut r),
+        Some("overlay") => overlay(&mut r),
         Some("inspect") => engine_check::inspect(&mut r, args.get(2).map(String::as_str).unwrap_or("fortnite")),
         Some(cmd @ ("engine" | "agent")) => {
             let rt = tokio::runtime::Runtime::new().expect("tokio");
@@ -632,7 +724,7 @@ fn main() {
         Some("suspend-diag") => suspend_diag::run(&mut r, &args[2..]),
         Some("power") => power::run(&mut r, &args[2..]),
         _ => {
-            eprintln!("uso: nova-qr-lab qr1 | focus | hide | engine | agent | qre <retroarch> <core> <rom> | qre-pcsx2 <pcsx2-qt.exe> <juego.iso> | suspend-diag <exe> [--repeat N] [--gap S] [--observe MS] | power prepare|verify <estado.json> [--expect preserved|lost]");
+            eprintln!("uso: nova-qr-lab qr1 | focus | hide | overlay | engine | agent | qre <retroarch> <core> <rom> | qre-pcsx2 <pcsx2-qt.exe> <juego.iso> | suspend-diag <exe> [--repeat N] [--gap S] [--observe MS] | power prepare|verify <estado.json> [--expect preserved|lost]");
             std::process::exit(2);
         }
     }

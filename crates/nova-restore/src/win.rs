@@ -765,6 +765,15 @@ impl ProcessPlatform for WindowsPlatform {
         }
     }
 
+    fn minimize_async(&self, w: WindowRef) {
+        // SAFETY: ShowWindowAsync solo encola la petición en el hilo de la ventana.
+        unsafe {
+            if IsWindow(w.0) != 0 {
+                ShowWindowAsync(w.0, SW_MINIMIZE);
+            }
+        }
+    }
+
     fn hide_window_async(&self, w: WindowRef) -> bool {
         // SAFETY: ShowWindowAsync solo encola la petición en el hilo de la ventana.
         unsafe { IsWindow(w.0) != 0 && (ShowWindowAsync(w.0, SW_HIDE) != 0 || IsWindowVisible(w.0) == 0) }

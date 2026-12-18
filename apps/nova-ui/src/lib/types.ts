@@ -261,7 +261,13 @@ export interface QrGameCompat {
   policy_block: string | null;
   /** «No suspender nunca» (preferencia del usuario). */
   never?: boolean;
+  /** Modo de foco y overlay del juego. */
+  window_mode?: WindowMode;
 }
+
+/** STANDARD: la capa de NOVA aparece encima del juego. CONTROLLED («Activación controlada»): el juego
+ *  se minimiza antes, sus ventanas no se ocultan al suspender y el primer plano tiene más margen. */
+export type WindowMode = "STANDARD" | "CONTROLLED";
 
 export interface SessionEvent { at: number; from_state: SessionState | null; to_state: SessionState | null; detail: string | null }
 
@@ -455,6 +461,7 @@ export type NovaRequest =
   | { method: "qr_set_deep"; params: { enabled: boolean } }
   | { method: "qr_set_resource_profile"; params: { profile: ResourceProfile } }
   | { method: "qr_set_never"; params: { game_id: string; never: boolean } }
+  | { method: "qr_set_window_mode"; params: { game_id: string; mode: WindowMode } }
   | { method: "power_state" }
   | { method: "volume_get" }
   | { method: "volume_set"; params: { level?: number; delta?: number; muted?: boolean } }

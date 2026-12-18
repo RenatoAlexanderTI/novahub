@@ -86,6 +86,31 @@ if (windows) {
   check("Inicio con Windows: UNSUPPORTED mostrado tal cual", await page.getByText(/solo está disponible en Windows/).first().isVisible());
 }
 
+// ── Ficha del juego: modo de foco y overlay («Activación controlada») ─────────
+// Un juego propio temporal (acceso por protocolo: no se abre en esta prueba) que se borra al final.
+const added = await rpc({ method: "custom_add", params: { input: { name: "NOVA E2E Ventanas", target: "steam://rungameid/480" } } });
+const gameId = added.ok?.id ?? added.ok?.game?.id;
+check("Juego temporal añadido", Boolean(gameId), added.error?.message ?? "");
+if (gameId) {
+  await page.getByRole("button", { name: "Biblioteca" }).first().click();
+  await page.getByText("NOVA E2E Ventanas").first().click();
+  const toggle = page.getByRole("switch", { name: "Activación controlada" });
+  await toggle.waitFor({ timeout: 6000 });
+  check("Activación controlada: desactivada por defecto", (await toggle.getAttribute("aria-checked")) === "false");
+  await toggle.click();
+  await page.waitForTimeout(400);
+  const on = await rpc({ method: "qr_game_compat", params: { game_id: gameId } });
+  check("Activación controlada guardada en el agente", on.ok?.window_mode === "CONTROLLED", `window_mode = ${on.ok?.window_mode}`);
+  check("El interruptor refleja el modo guardado", (await toggle.getAttribute("aria-checked")) === "true");
+  await toggle.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: join(OUT, "game-window-mode.png") });
+  await toggle.click();
+  await page.waitForTimeout(400);
+  const off = await rpc({ method: "qr_game_compat", params: { game_id: gameId } });
+  check("Volver a Estándar", off.ok?.window_mode === "STANDARD", `window_mode = ${off.ok?.window_mode}`);
+  await rpc({ method: "game_remove", params: { id: gameId } });
+}
+
 // ── Switcher: volumen con − / + ───────────────────────────────────────────
 const sw = await browser.newPage({ viewport: { width: 1600, height: 900 } });
 sw.on("pageerror", (e) => pageErrors.push(e.message));
