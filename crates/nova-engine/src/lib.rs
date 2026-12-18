@@ -183,8 +183,20 @@ impl Engine {
         let _ = self.events.send(e);
     }
 
+    /// Acceso exclusivo a SQLite (AR1). El cierre es síncrono, así que el candado nunca se
+    /// mantiene a través de un `.await` (además, `MutexGuard` no es `Send` y el compilador lo
+    /// impediría en las tareas de tokio). Las consultas son de milisegundos; lo costoso (escaneos,
+    /// red, procesos) va fuera del cierre o en `spawn_blocking`.
+    ///
+    /// Si un cierre entró en pánico con el candado tomado, el `Mutex` queda «envenenado». La
+    /// conexión sigue siendo válida (una transacción a medias se revierte al soltarse), así que se
+    /// recupera en lugar de dejar al agente sin base de datos hasta reiniciarlo.
     fn with_db<T>(&self, f: impl FnOnce(&mut Database) -> Result<T, DbError>) -> Result<T, ApiError> {
-        let mut db = self.db.lock().map_err(|_| ApiError::new("INTERNAL", "base de datos bloqueada"))?;
+        let mut db = self.db.lock().unwrap_or_else(|poisoned| {
+            tracing::warn!("el acceso a la base de datos se recuperó tras un pánico anterior");
+            self.db.clear_poison();
+            poisoned.into_inner()
+        });
         f(&mut db).map_err(db_err)
     }
 

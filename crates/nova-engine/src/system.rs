@@ -185,6 +185,19 @@ mod tests {
         Engine::new(dirs, db, vec![])
     }
 
+    #[test]
+    fn database_access_survives_a_panic_while_locked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let e = engine(tmp.path());
+        let e2 = Arc::clone(&e);
+        let r = std::thread::spawn(move || {
+            let _: Result<(), _> = e2.with_db(|_| panic!("fallo simulado dentro de una consulta"));
+        })
+        .join();
+        assert!(r.is_err(), "el pánico ocurrió con el candado tomado");
+        assert!(e.with_db(|db| db.settings().get("x")).is_ok(), "la base de datos sigue disponible");
+    }
+
     #[tokio::test]
     async fn volume_and_startup_go_through_the_service() {
         let tmp = tempfile::tempdir().unwrap();
