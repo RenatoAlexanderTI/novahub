@@ -118,6 +118,8 @@ export interface PowerState {
   last_recovery: { scenario: string; at: number; checked: number; preserved: number; lost: number } | null;
   events: PowerEvent[];
   tiers: ContinuityTier[];
+  /** ¿Puede NOVA hibernar Windows ahora? (y, si no, por qué). */
+  hibernate?: { available: boolean; reason: string | null };
 }
 
 /** Resultado de la coordinación de primer plano que hace la interfaz tras reanudar o «Ir al juego». */
@@ -458,6 +460,7 @@ export type NovaRequest =
   | { method: "volume_set"; params: { level?: number; delta?: number; muted?: boolean } }
   | { method: "startup_config" }
   | { method: "startup_set"; params: { mode: StartupMode } }
+  | { method: "system_hibernate"; params: { confirm: boolean } }
   | { method: "qr_reset_game_compat"; params: { game_id: string } }
   | { method: "qr_game_compat"; params: { game_id: string } }
   | { method: "switcher_config" }

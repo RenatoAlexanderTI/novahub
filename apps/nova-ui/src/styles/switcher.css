@@ -389,6 +389,15 @@ html.is-switcher #root {
   font-size: 13px;
 }
 
+.sw__hibernate {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.sw__hibernate + .sw__open-main {
+  margin-left: 8px;
+}
+
 .sw__open-main:hover {
   color: var(--text);
   border-color: var(--amber);

@@ -7,7 +7,8 @@ Este documento separa en cada punto lo **implementado**, lo **probado en Linux**
 lo **compilado para Windows** (`x86_64-pc-windows-gnu`, enlazado con MinGW) y lo **validado en
 Windows real**. En este ciclo no hubo un escritorio Windows interactivo: lo único ejecutado en
 Windows real son las pruebas automáticas de la CI (Windows Server 2025, §8). La suspensión,
-hibernación y apagado reales, Core Audio, la clave Run y la bandeja siguen pendientes (§9).
+hibernación y apagado reales (también el botón «Hibernar»), Core Audio, la clave Run y la bandeja
+siguen pendientes (§9).
 
 ---
 
@@ -83,7 +84,7 @@ Consecuencias de diseño:
 | QRE: estados guardados de emuladores (RetroArch, comandos de red) | A | Existente; **reforzada** con almacén verificado (QR-P) y probada con RetroArch real en Linux |
 | QR-P para emuladores: checkpoint con manifiesto, sha256, rotación segura y reparación | A | **Implementada** (`nova-restore/src/checkpoint.rs`) |
 | PCSX2 por PINE (guardar/cargar por ranura) + `-statefile` al arrancar | B | Evaluada, no implementada: PINE debe activarse en PCSX2, la BIOS de PS2 no es redistribuible y no se pudo probar aquí |
-| Botón «Hibernar» en NOVA (`SetSuspendState(TRUE, …)`): conserva todas las sesiones QR1 | B | Hoja de ruta; hoy se explica en Ajustes → Energía y continuidad |
+| Botón «Hibernar» en NOVA (`SetSuspendState(TRUE, …)`): conserva todas las sesiones QR1 | A | **Implementado** (§5.6); probado en Linux con un servicio simulado; compilado para Windows; **pendiente de validar en Windows** |
 | Congelación por *Job Object* (`JobObjectFreezeInformation`, como PLM de UWP) | C | Alternativa a `NtSuspendProcess`; poco documentada para apps de escritorio |
 | `PssCaptureSnapshot` / minidump para restaurar | D | Solo diagnóstico; no restaura un proceso |
 | Checkpoint/restore de procesos nativos tras apagar (estilo CRIU) | D | No existe en Windows: handles del kernel, estado de GPU del controlador, ASLR/DRM |
@@ -173,12 +174,29 @@ dependen del perfil. Ajuste `qr.resource_profile`.
 | AR1 | SQLite: el candado nunca cruza un `.await`; se recupera de un pánico en lugar de quedar bloqueado |
 | AR2 | Esta documentación, ADR-0008/0009, README y ARQUITECTURA actualizados |
 
+### 5.6 Botón «Hibernar»
+
+Hiberna Windows desde NOVA para que los juegos en memoria (QR1) sigan donde estaban al encender:
+la hibernación conserva los procesos, apagar o reiniciar los cierra (§2). Al volver, QR-S comprueba
+la identidad de cada sesión como en cualquier otra hibernación.
+
+| Pieza | Dónde | Comportamiento |
+|---|---|---|
+| Disponibilidad | `nova-agent/src/system.rs` → `IsPwrHibernateAllowed()` | Si no está permitida, el motivo: hibernación desactivada (`powercfg /hibernate on`) o no admitida por el equipo. Se publica en `power_state.hibernate {available, reason}` |
+| Hibernar | `nova-agent/src/system.rs` → `SetSuspendState(TRUE, FALSE, FALSE)` | Activa antes `SeShutdownPrivilege` en el token del agente (sin administrador); si la cuenta no tiene ese privilegio, error claro |
+| Reglas | `nova-engine/src/system.rs` → `hibernate_system` | 1) sin confirmar devuelve `CONFIRM_HIBERNATE` con el resumen (juegos en memoria, abiertos, guardados); 2) se niega (`BUSY`) si hay una transición de energía o una sesión abriéndose, suspendiéndose, reanudándose o cerrándose; 3) con `qr_op` tomado, anota `HIBERNATE_REQUESTED` y responde **antes** de llamar a Windows (700 ms), porque `SetSuspendState` solo vuelve al despertar; 4) si Windows se niega: `HIBERNATE_FAILED` en el diario y aviso `agent_notice` |
+| Interfaz | `HibernateButton.tsx`, `SwitcherApp.tsx`, `SettingsView.tsx` | Quick Resume (cabecera), Switcher (pie) y Ajustes → Energía y continuidad. Siempre con confirmación y el texto del agente; el botón solo aparece si `available` |
+
+No se añadió a la bandeja a propósito: un elemento de menú no tiene confirmación y la acción apaga
+el equipo. NOVA nunca hiberna por su cuenta.
+
 ## 6. IPC (protocolo 2)
 
 Peticiones nuevas: `qr_set_never`, `power_state`, `volume_get`, `volume_set {level?, delta?, muted?}`,
-`startup_config`, `startup_set {mode}`, `qr_set_resource_profile {profile}`.
+`startup_config`, `startup_set {mode}`, `qr_set_resource_profile {profile}`, `system_hibernate {confirm}`.
 Eventos nuevos: `power_changed {phase}`, `volume_changed {level, muted}`.
-Error nuevo en la capa nativa: `PROTOCOL_MISMATCH`.
+Errores nuevos: `PROTOCOL_MISMATCH` (capa nativa), `CONFIRM_HIBERNATE` (pide confirmar; `data.summary`),
+`HIBERNATE_UNAVAILABLE`. Entradas nuevas del diario de energía: `HIBERNATE_REQUESTED`, `HIBERNATE_FAILED`.
 
 ## 7. SQL (migración 9, añadida al final; las anteriores no cambian)
 
@@ -190,7 +208,7 @@ Error nuevo en la capa nativa: `PROTOCOL_MISMATCH`.
 | Prueba | Resultado en este ciclo |
 |---|---|
 | `cargo fmt --all --check` | correcto |
-| `cargo test --workspace --exclude nova-hub` (Linux, procesos reales) | 211 correctas, 0 fallos (local y CI ubuntu-26.04) |
+| `cargo test --workspace --exclude nova-hub` (Linux, procesos reales) | 213 correctas, 0 fallos (local; antes del botón «Hibernar», 211 también en la CI ubuntu-26.04) |
 | CI `windows` en Windows Server 2025 (MSVC): `clippy -D warnings` + `cargo test --workspace --exclude nova-hub` | 196 correctas, 0 fallos; incluye recuperación, almacén de checkpoints, servicio de sistema y la ida y vuelta por el **named pipe real con su DACL** (el propio usuario conecta; el PID del cliente lo verifica Windows) |
 | `cargo clippy --workspace --exclude nova-hub --all-targets -- -D warnings` | 0 avisos |
 | `RUSTFLAGS=--cfg nova_check_windows cargo clippy …` | 0 avisos |
@@ -198,7 +216,7 @@ Error nuevo en la capa nativa: `PROTOCOL_MISMATCH`.
 | Enlazado de `nova-agent.exe`, `nova-qr-lab.exe`, `nova-testgame.exe` y pruebas para Windows | correcto (no ejecutados) |
 | QRE + QR-P con RetroArch real (guardar, cerrar, «apagado» simulado, reparación, doble daño) | correcto en Linux |
 | `npm run build` (tsc + Vite) | correcto |
-| `scripts/e2e-browser.mjs` contra el agente real (Linux) | 8/8 |
+| `scripts/e2e-browser.mjs` contra el agente real (Linux) | 9/9 (incluye la fila «Hibernar» de Ajustes) |
 | `nova-qr-lab power prepare/verify` (Linux, mismo arranque; proceso muerto) | conservado 7/7; perdido detectado |
 | Tauri build (instalador), S3/S4/apagado reales, Core Audio y clave Run en un escritorio Windows | **no ejecutados** (sin equipo Windows interactivo) |
 
@@ -229,6 +247,10 @@ de juego (rollback).
 7. `AllowSetForegroundWindow` restringido: el Switcher y la vuelta al juego siguen cogiendo el foco.
 8. Sustitución del agente por versión de protocolo distinta.
 9. ~~Pruebas del workspace en Windows MSVC~~: hechas en la CI (196/196).
+10. Botón «Hibernar»: `IsPwrHibernateAllowed` con la hibernación activada y desactivada; hibernación
+    real con una cuenta estándar (privilegio `SeShutdownPrivilege`); sesiones QR1 conservadas y
+    comprobadas al volver (diario `HIBERNATE_REQUESTED` → suspensión → reanudación); juego D3D
+    suspendido a través de la hibernación; mensaje si Windows se niega (por ejemplo, por directiva).
 
 ## 10. Limitaciones conocidas
 
@@ -245,7 +267,7 @@ de juego (rollback).
 ## 11. Hoja de ruta residual
 
 1. Validación en Windows (§9) y publicación de resultados en `docs/QUICK-RESUME-TESTING.md`.
-2. Botón «Hibernar» en el Switcher cuando haya sesiones QR1 (B).
+2. ~~Botón «Hibernar»~~: implementado (§5.6); falta validarlo en Windows (§9.10).
 3. Adaptador PCSX2 por PINE (B), con prueba real.
 4. Modo compatibilidad de foco/overlay configurable por juego y notificaciones nativas (toasts).
 5. Volumen por aplicación (`IAudioSessionManager2`) si se demuestra útil.

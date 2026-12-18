@@ -60,6 +60,11 @@ await page.getByText("Qué sobrevive a qué").waitFor({ timeout: 8000 });
 check("Tabla de niveles visible", await page.getByText("QR1 · En memoria").isVisible());
 check("QRP se declara no disponible", await page.getByText(/No disponible para juegos nativos/).isVisible());
 check("Diario de energía con el arranque del agente", await page.getByText("NOVA Agent iniciado").first().isVisible());
+if (windows) {
+  check("Hibernar disponible o con motivo", await page.getByText("Hibernar el equipo").isVisible());
+} else {
+  check("Hibernar: no disponible y con motivo (sin Windows)", await page.getByText("Solo disponible en Windows con NOVA Agent.").isVisible());
+}
 await page.screenshot({ path: join(OUT, "settings-power.png") });
 
 // ── Ajustes → Quick Resume → Perfil de recursos ───────────────────────────

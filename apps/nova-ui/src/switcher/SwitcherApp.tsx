@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Gamepad2, HardDrive, Keyboard, LayoutGrid, Loader2, MemoryStick, Volume1, Volume2, VolumeX } from "lucide-react";
+import { AlertTriangle, Gamepad2, HardDrive, Keyboard, LayoutGrid, Loader2, MemoryStick, Moon, Volume1, Volume2, VolumeX } from "lucide-react";
 
 import { Cover, wideArt } from "../components/Cover";
 import { SessionChip } from "../components/SessionChip";
@@ -12,7 +12,8 @@ import { BUSY, TIER_LABEL, visibleState } from "../lib/sessions";
 import { BACKGROUND_MSG, bringToFront, outcomeOf } from "../lib/focus";
 import { motionAllowed } from "../lib/prefs";
 import { NovaError, artUrl, isTauri, onAgentEvent, onNativeReady, request, shell } from "../lib/transport";
-import type { CloseCandidate, Game, QuickResumeState, Session, VolumeState } from "../lib/types";
+import { hibernateNow, hibernatePrompt } from "../lib/hibernate";
+import type { CloseCandidate, Game, PowerState, QuickResumeState, Session, VolumeState } from "../lib/types";
 import { sound } from "./sound";
 
 /** Un elemento del Switcher: una sesión (con o sin juego en la biblioteca) o un juego. */
@@ -43,6 +44,8 @@ export function SwitcherApp() {
   const [epoch, setEpoch] = useState(0);
   const [games, setGames] = useState<Game[]>([]);
   const [qr, setQr] = useState<QuickResumeState | null>(null);
+  /** ¿Se puede hibernar desde el Switcher? (según NOVA Agent; sin agente, no se ofrece). */
+  const [canHibernate, setCanHibernate] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
@@ -69,6 +72,9 @@ export function SwitcherApp() {
       setGames(g);
       setQr(s);
       setError(null);
+      request<PowerState>({ method: "power_state" })
+        .then((p) => setCanHibernate(p.hibernate?.available === true))
+        .catch(() => setCanHibernate(false));
     } catch (e) {
       setError(e instanceof NovaError ? e.message : String(e));
     }
@@ -405,6 +411,26 @@ export function SwitcherApp() {
   }, [volumeShownAt]);
   const volumeVisible = volumeShownAt > 0 && Date.now() - volumeShownAt < 1500;
 
+  /** Hibernar: el agente explica qué se conserva; solo con «Hibernar» confirmado se hace. */
+  const askHibernate = useCallback(async () => {
+    const r = await hibernatePrompt();
+    if (!r.ok) {
+      setError(r.message);
+      return;
+    }
+    setConfirm({
+      title: "¿Hibernar el equipo?",
+      body: `${r.message} Apagar o reiniciar en lugar de hibernar cerraría los juegos suspendidos.`,
+      accept: "Hibernar",
+      run: async () => {
+        await hibernateNow();
+        setBusy("Hibernando…");
+        // Si Windows se negara, el agente lo anota en el diario; el aviso no se queda colgado.
+        window.setTimeout(() => setBusy(null), 5000);
+      },
+    });
+  }, []);
+
   const onBack = useCallback(() => (confirm ? setConfirm(null) : backToGame()), [confirm, backToGame]);
   useGamepad(onBack);
 
@@ -550,6 +576,11 @@ export function SwitcherApp() {
         <Hint k="Esc" pad="B" label={active ? "Volver al juego" : "Salir"} />
         <Hint k="Inicio" pad="View" label="NOVA" />
         <Hint k="− / +" pad="LT" label={<><span className="only-pad">/ RT </span>Volumen</>} />
+        {canHibernate && (
+          <button className="sw__open-main sw__hibernate" onClick={askHibernate} {...focusable("button", "sw:hibernate")}>
+            <Moon size={16} aria-hidden /> Hibernar
+          </button>
+        )}
         <button className="sw__open-main" onClick={goHome} {...focusable("button", "sw:home")}>
           Ir a NOVA
         </button>

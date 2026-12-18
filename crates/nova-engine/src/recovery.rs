@@ -156,7 +156,7 @@ impl Engine {
         self.emit(Event::PowerChanged { phase: phase_key(phase).into() });
     }
 
-    fn journal(&self, kind: &str, detail: Option<Value>) {
+    pub(crate) fn journal(&self, kind: &str, detail: Option<Value>) {
         let boot = self.platform.boot_time();
         if let Err(e) = self.with_db(|db| db.power().record(now(), kind, Some(boot), detail.as_ref())) {
             tracing::error!(error = %e.message, kind, "diario de energía");
@@ -315,6 +315,7 @@ impl Engine {
             "last_recovery": last,
             "events": events,
             "tiers": tiers(),
+            "hibernate": self.hibernate_info(),
         }))
     }
 }

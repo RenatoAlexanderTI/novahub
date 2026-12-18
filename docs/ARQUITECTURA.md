@@ -321,6 +321,8 @@ Plan, investigación y clasificación de alternativas en
 
 - **QR-S**: continuidad ante suspensión/hibernación/apagado de Windows con reconciliación por
   identidad y diario de energía ([ADR-0008](adr/0008-continuidad-energia-qr-s.md)).
+- **Botón «Hibernar»**: `system_hibernate` (confirmación obligatoria, `SetSuspendState` con
+  `SeShutdownPrivilege`) para conservar los juegos en memoria al apagar el equipo.
 - **QR-P para emuladores**: almacén de checkpoints con manifiesto, sha256 y reparación
   (`nova-restore/src/checkpoint.rs`).
 - **Integración con Windows**: inicio con Windows (clave `Run` del usuario), volumen (Core Audio),

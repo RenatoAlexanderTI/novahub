@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, Gauge, HardDrive, History, Layers, Lock, MemoryStick, OctagonX, Pause, Play, RotateCcw, Snowflake, Trash2, X } from "lucide-react";
 
 import { Cover } from "../components/Cover";
+import { HibernateButton, useHibernateSupport } from "../components/HibernateButton";
 import { SessionChip } from "../components/SessionChip";
 import { ResourceDetails, SessionFigures } from "../components/SessionResources";
 import { GameCard } from "../components/game/GameCard";
@@ -46,6 +47,7 @@ function split(b: number): [string, string] {
 export function QuickResumeView() {
   const { games, qr, navigate, run, notify, refreshQr, setConfirm } = useStore();
   const actions = useGameActions();
+  const hibernate = useHibernateSupport();
   const [selId, setSelId] = useState<string | null>(null);
   const [memOpen, setMemOpen] = useState(false);
   const [history, setHistory] = useState<{ s: Session; ev: SessionEvent[] } | null>(null);
@@ -101,6 +103,7 @@ export function QuickResumeView() {
           <Button icon={<Layers size={18} />} onClick={() => shell.showSwitcher()} focusKey="qr:switcher">
             Abrir Switcher
           </Button>
+          {hibernate?.available && <HibernateButton focusKey="qr:hibernate" />}
         </NavZone>
       </header>
 

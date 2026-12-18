@@ -174,6 +174,12 @@ pub enum Request {
     StartupSet {
         mode: String,
     },
+    /// Hibernar Windows conservando las sesiones. Sin `confirm` devuelve `CONFIRM_HIBERNATE` con
+    /// lo que se conserva; con `confirm`, responde y hiberna al momento.
+    SystemHibernate {
+        #[serde(default)]
+        confirm: bool,
+    },
     /// Estado de las bibliotecas de las cuentas (Steam, Epic): conexión y última sincronización.
     LibraryAccounts,
     /// Sincroniza la biblioteca de las cuentas (y vuelve a escanear lo instalado). `force`: ignora

@@ -12,7 +12,7 @@ use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use nova_engine::system::{parse_run_command, run_command, StartupMode, SystemService, VolumeState};
+use nova_engine::system::{parse_run_command, run_command, HibernateSupport, StartupMode, SystemService, VolumeState};
 
 type Hresult = i32;
 
@@ -59,6 +59,82 @@ extern "system" {
     fn RegDeleteValueW(key: isize, name: *const u16) -> i32;
     fn RegCloseKey(key: isize) -> i32;
     fn RegGetValueW(key: isize, sub: *const u16, value: *const u16, flags: u32, kind: *mut u32, data: *mut c_void, len: *mut u32) -> i32;
+}
+
+// ── Hibernación ────────────────────────────────────────────────────────────────────────────
+// `SetSuspendState(TRUE, …)` exige el privilegio SeShutdownPrivilege activado en el token. Los
+// usuarios estándar lo tienen pero desactivado: se activa solo en este proceso, sin administrador.
+
+#[link(name = "powrprof")]
+extern "system" {
+    fn IsPwrHibernateAllowed() -> u8;
+    fn SetSuspendState(hibernate: u8, force: u8, wakeup_events_disabled: u8) -> u8;
+}
+
+#[repr(C)]
+struct Luid {
+    low: u32,
+    high: i32,
+}
+
+#[repr(C)]
+struct TokenPrivileges {
+    count: u32,
+    luid: Luid,
+    attributes: u32,
+}
+
+const TOKEN_ADJUST_PRIVILEGES: u32 = 0x20;
+const TOKEN_QUERY: u32 = 0x8;
+const SE_PRIVILEGE_ENABLED: u32 = 0x2;
+const ERROR_NOT_ALL_ASSIGNED: u32 = 1300;
+
+#[link(name = "advapi32")]
+extern "system" {
+    fn OpenProcessToken(process: isize, access: u32, token: *mut isize) -> i32;
+    fn LookupPrivilegeValueW(system: *const u16, name: *const u16, luid: *mut Luid) -> i32;
+    fn AdjustTokenPrivileges(
+        token: isize,
+        disable_all: i32,
+        new: *const TokenPrivileges,
+        len: u32,
+        prev: *mut c_void,
+        ret: *mut u32,
+    ) -> i32;
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetCurrentProcess() -> isize;
+    fn CloseHandle(h: isize) -> i32;
+    fn GetLastError() -> u32;
+}
+
+fn enable_shutdown_privilege() -> Result<(), String> {
+    let mut token: isize = 0;
+    // SAFETY: token del propio proceso (pseudo-handle); se cierra abajo.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut token) } == 0 {
+        return Err(format!("no se pudo abrir el token del proceso (error {})", unsafe { GetLastError() }));
+    }
+    let name = wide("SeShutdownPrivilege");
+    let mut luid = Luid { low: 0, high: 0 };
+    // SAFETY: nombre UTF-16 terminado en nulo; `luid` es local.
+    let r = (|| {
+        if unsafe { LookupPrivilegeValueW(std::ptr::null(), name.as_ptr(), &mut luid) } == 0 {
+            return Err(format!("privilegio de apagado desconocido (error {})", unsafe { GetLastError() }));
+        }
+        let tp = TokenPrivileges { count: 1, luid, attributes: SE_PRIVILEGE_ENABLED };
+        // SAFETY: estructura TOKEN_PRIVILEGES con un único privilegio; sin estado anterior.
+        let ok = unsafe { AdjustTokenPrivileges(token, 0, &tp, 0, std::ptr::null_mut(), std::ptr::null_mut()) };
+        let err = unsafe { GetLastError() };
+        if ok == 0 || err == ERROR_NOT_ALL_ASSIGNED {
+            return Err("esta cuenta de Windows no tiene permiso para apagar o hibernar el equipo".into());
+        }
+        Ok(())
+    })();
+    // SAFETY: handle abierto arriba.
+    unsafe { CloseHandle(token) };
+    r
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -253,5 +329,26 @@ impl SystemService for WinSystem {
         }
         write_run_value(cmd.as_deref())?;
         self.startup()
+    }
+
+    fn hibernate_support(&self) -> HibernateSupport {
+        // SAFETY: consulta sin parámetros.
+        if unsafe { IsPwrHibernateAllowed() } != 0 {
+            return HibernateSupport { available: true, reason: None };
+        }
+        let reason = match nova_memory::power_capabilities().hibernate_enabled {
+            Some(false) => "La hibernación está desactivada en Windows. Para activarla, ejecuta «powercfg /hibernate on» en una consola de administrador.",
+            _ => "Este equipo no admite hibernación (firmware, controladores o directiva del sistema).",
+        };
+        HibernateSupport { available: false, reason: Some(reason.into()) }
+    }
+
+    fn hibernate(&self) -> Result<(), String> {
+        enable_shutdown_privilege()?;
+        // SAFETY: hibernar (S4); vuelve cuando el sistema se reanuda.
+        if unsafe { SetSuspendState(1, 0, 0) } == 0 {
+            return Err(format!("SetSuspendState falló (error {})", unsafe { GetLastError() }));
+        }
+        Ok(())
     }
 }

@@ -2351,6 +2351,7 @@ dependencies = [
  "nova-database",
  "nova-engine",
  "nova-ipc",
+ "nova-memory",
  "nova-providers",
  "nova-storage",
  "serde_json",

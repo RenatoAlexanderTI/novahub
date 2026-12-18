@@ -90,6 +90,12 @@ powershell -ExecutionPolicy Bypass -File scripts\verify-power.ps1 -Phase verify 
 Escenarios: `sleep`, `hibernate` (se espera «conservado»), `shutdown` (Inicio rápido), `full`,
 `restart` (se espera «perdido»). Informe en `scripts\verify-power.log`.
 
+Botón «Hibernar» de NOVA (Quick Resume, Switcher o Ajustes → Energía y continuidad): solo aparece si
+Windows permite hibernar. Si está desactivada, actívala una vez en una consola de administrador con
+`powercfg /hibernate on`. Para probarlo, suspende `nova-testgame` desde NOVA, pulsa «Hibernar»,
+confirma, enciende el equipo y comprueba en Ajustes que el diario muestra «Hibernación pedida desde
+NOVA» y la sesión como conservada.
+
 ### Interfaz de extremo a extremo (modo navegador, agente real)
 
 ```powershell

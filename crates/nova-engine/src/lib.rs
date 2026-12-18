@@ -450,6 +450,7 @@ impl Engine {
             Request::VolumeSet { level, delta, muted } => self.volume_set(level, delta, muted).await,
             Request::StartupConfig => self.startup_get().await,
             Request::StartupSet { mode } => self.startup_set(&mode).await,
+            Request::SystemHibernate { confirm } => self.hibernate_system(confirm).await,
             Request::ArtworkPath { id, kind } => {
                 let p = self.with_db(|db| db.library().artwork_path(&GameId(id), kind))?;
                 Ok(json!(p.filter(|p| Path::new(p).is_file())))

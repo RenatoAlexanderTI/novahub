@@ -11,6 +11,7 @@ import { Toggle } from "../components/ui/Toggle";
 import { NavZone, focusable } from "../nav";
 import { SourceBadge } from "../components/SourceBadge";
 import { LibraryAccounts } from "../components/LibraryAccounts";
+import { HibernateButton } from "../components/HibernateButton";
 import { bytes, relative } from "../lib/format";
 import { HOME_MODULES, setPrefs, setSoundPrefs, usePrefs, type Accent, type Density, type Motion } from "../lib/prefs";
 import { play, preview, type SoundName } from "../lib/sound";
@@ -679,6 +680,8 @@ const POWER_EVENT: Record<string, string> = {
   AGENT_STARTED: "NOVA Agent iniciado",
   SYSTEM_SUSPENDING: "Windows se suspende",
   SYSTEM_RESUMED: "Windows reanudado",
+  HIBERNATE_REQUESTED: "Hibernación pedida desde NOVA",
+  HIBERNATE_FAILED: "Windows no hibernó",
   CLOCK_GAP: "Salto del reloj detectado",
   RECONCILED: "Sesiones comprobadas",
 };
@@ -736,6 +739,18 @@ function PowerContinuity() {
           </div>
         ))}
       </dl>
+      <SettingsGroup title="Hibernar desde NOVA">
+        <Row
+          title="Hibernar el equipo"
+          hint={
+            p.hibernate?.available
+              ? "Windows guarda la memoria en el disco y apaga el equipo. Al encenderlo, los juegos suspendidos y los abiertos siguen donde estaban; NOVA lo comprueba al volver. Es la forma de «apagar» sin perder Quick Resume."
+              : p.hibernate?.reason ?? "No disponible."
+          }
+        >
+          {p.hibernate?.available ? <HibernateButton focusKey="power:hibernate" /> : <span className="muted">No disponible</span>}
+        </Row>
+      </SettingsGroup>
       <SettingsGroup title="Qué sobrevive a qué">
         {p.tiers.map((t) => (
           <Row key={t.tier} title={`${t.tier} · ${t.label}`} hint={t.note}>
