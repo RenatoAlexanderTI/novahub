@@ -119,6 +119,19 @@ fn send(port: u16, cmd: &str, want_reply: bool) -> Result<Option<String>, String
     }
 }
 
+/// Intentos de `GET_STATUS`: UDP no garantiza la entrega y RetroArch puede tardar en atender la red
+/// si su bucle principal va cargado; un solo datagrama perdido no debe hacer fallar el guardado.
+const STATUS_ATTEMPTS: u32 = 4;
+
+fn get_status(port: u16) -> Result<Option<String>, String> {
+    for _ in 0..STATUS_ATTEMPTS {
+        if let Some(s) = send(port, "GET_STATUS", true)? {
+            return Ok(Some(s));
+        }
+    }
+    Ok(None)
+}
+
 /// Slot a partir del nombre: `x.state` → 0, `x.state7` → 7. Ignora `.state.auto` y similares.
 pub fn slot_of(file_name: &str) -> Option<u32> {
     let idx = file_name.rfind(".state")?;
@@ -369,7 +382,7 @@ impl EmulatorAdapter for RetroArch {
     }
 
     fn save_state(&self, p: &EmuProfile, state_dir: &Path, timeout: Duration) -> Result<SavedState, String> {
-        let status = send(p.command_port, "GET_STATUS", true)?.ok_or("RetroArch no responde a los comandos de red. ¿Están activados?")?;
+        let status = get_status(p.command_port)?.ok_or("RetroArch no responde a los comandos de red. ¿Están activados?")?;
         if !(status.contains("PLAYING") || status.contains("PAUSED")) {
             return Err(format!("RetroArch no tiene un juego en curso ({status})."));
         }
@@ -460,6 +473,23 @@ impl EmulatorAdapter for RetroArch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_survives_a_lost_datagram() {
+        // Un «RetroArch» que ignora la primera petición (datagrama perdido) y responde a la segunda.
+        let fake = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let port = fake.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let mut buf = [0u8; 64];
+            let (n, _) = fake.recv_from(&mut buf).unwrap();
+            assert_eq!(&buf[..n], b"GET_STATUS");
+            let (_, from) = fake.recv_from(&mut buf).unwrap();
+            fake.send_to(b"GET_STATUS PLAYING snes,game,crc32=0", from).unwrap();
+        });
+        let status = get_status(port).unwrap().expect("respuesta al reintento");
+        assert!(status.contains("PLAYING"));
+        server.join().unwrap();
+    }
 
     #[test]
     fn detects_and_strips_state_flags() {
