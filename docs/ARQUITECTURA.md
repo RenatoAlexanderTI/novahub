@@ -324,6 +324,8 @@ Plan, investigación y clasificación de alternativas en
 - **QR-E de PCSX2 por PINE** (`nova-restore/src/emulators/{pine,pcsx2}.rs`,
   [ADR-0010](adr/0010-pcsx2-pine.md)): guardar en una ranura propia, copia verificada, restaurar con
   `-statefile` y confirmar por PINE.
+- **Activación controlada** (`nova-engine/src/window_mode.rs`, [ADR-0011](adr/0011-activacion-controlada.md)):
+  modo de foco y overlay por juego para juegos que no toleran que otra ventana se active encima.
 - **Botón «Hibernar»**: `system_hibernate` (confirmación obligatoria, `SetSuspendState` con
   `SeShutdownPrivilege`) para conservar los juegos en memoria al apagar el equipo.
 - **QR-P para emuladores**: almacén de checkpoints con manifiesto, sha256 y reparación

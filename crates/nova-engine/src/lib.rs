@@ -432,6 +432,7 @@ impl Engine {
             Request::SessionEvents { id } => self.session_events(SessionId(id)),
             Request::SwitchTo { game_id, confirm_qr0 } => self.switch_to(GameId(game_id), confirm_qr0).await,
             Request::SwitcherShow => {
+                self.prepare_overlay().await;
                 self.emit(Event::SwitcherRequested);
                 Ok(Value::Null)
             }
@@ -445,6 +446,7 @@ impl Engine {
             Request::QrResetGameCompat { game_id } => self.reset_game_compat(GameId(game_id)),
             Request::QrGameCompat { game_id } => self.game_compat(GameId(game_id)),
             Request::QrSetNever { game_id, never } => self.set_never_suspend(GameId(game_id), never),
+            Request::QrSetWindowMode { game_id, mode } => self.set_window_mode(GameId(game_id), &mode),
             Request::PowerState => self.power_state(),
             Request::VolumeGet => self.volume_get().await,
             Request::VolumeSet { level, delta, muted } => self.volume_set(level, delta, muted).await,
@@ -573,6 +575,7 @@ pub mod recovery;
 pub mod secrets;
 mod switcher;
 pub mod system;
+pub mod window_mode;
 pub use quick_resume::{hide_windows, plan_hide, recover_window, unhide_windows, SessionView, UnhideReport, WindowOutcome, BACKGROUND_MSG};
 pub use switcher::{HotkeyService, HotkeyStatus, PadComboService, PadStatus, SETTING_HOTKEY, SETTING_PAD_COMBO};
 

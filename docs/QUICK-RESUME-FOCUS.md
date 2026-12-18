@@ -114,7 +114,9 @@ restaura y responde. El camino de la interfaz solo se puede probar con la app.
 - Si mientras el juego se reanuda pulsas en otra aplicación, Windows le da a ella el derecho de
   primer plano. Entonces NOVA muestra «Activo en segundo plano» y «Traer al frente».
 - Juegos en pantalla completa exclusiva: Windows hace el cambio de modo al activarlos, y eso puede
-  tardar más que la confirmación de 0,4 s. El vigilante lo confirma después.
+  tardar más que la confirmación de 0,4 s. El vigilante lo confirma después. Con «Activación
+  controlada» (ADR-0011) la confirmación espera hasta 3 s y el juego se minimiza antes de que
+  aparezca la capa de NOVA.
 - La creación del proceso se valida en la interfaz y en el agente. Entre la respuesta del agente y
   la activación pasan milisegundos, así que una reutilización de PID en ese intervalo es teórica.
 

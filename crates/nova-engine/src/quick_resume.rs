@@ -74,7 +74,6 @@ const NO_WINDOW_GRACE: Duration = Duration::from_millis(600);
 /// Tiempo máximo para que una ventana minimizada u oculta vuelva a mostrarse tras pedirlo.
 const WINDOW_RESTORE_TIMEOUT: Duration = Duration::from_secs(2);
 /// Tiempo para confirmar con `GetForegroundWindow` que Windows aceptó el cambio.
-const FOCUS_CONFIRM_TIMEOUT: Duration = Duration::from_millis(400);
 /// Si la interfaz no informa del resultado de su activación, el vigilante lo resuelve pasado este
 /// tiempo leyendo el primer plano real.
 const FOCUS_RESOLVE_SECS: i64 = 4;
@@ -611,12 +610,17 @@ pub struct WindowOutcome {
 /// proceso que recibió la última entrada del usuario o a quien este autorice). Por eso su
 /// `SetForegroundWindow` puede no surtir efecto: entonces la etapa queda en `FOCUS_REQUESTED` y la
 /// interfaz de NOVA —que sí recibió el clic o el botón del mando— activa la ventana.
+///
+/// `confirm` es cuánto se espera a que Windows confirme el primer plano; depende del modo de
+/// ventana del juego (ver [`crate::window_mode::WindowMode::focus_confirm`]).
+#[allow(clippy::too_many_arguments)]
 pub fn recover_window(
     p: &dyn ProcessPlatform,
     pids: &[u32],
     main: Option<u32>,
     hint: Option<isize>,
     wait: Duration,
+    confirm: Duration,
     cancel: &AtomicBool,
     on_stage: &mut dyn FnMut(ResumeStage, &str),
 ) -> WindowOutcome {
@@ -690,7 +694,7 @@ pub fn recover_window(
     let a = p.request_foreground(WindowRef(w.hwnd));
     out.attempt = Some(a);
     let mut confirmed = window::foreground_is_game(a.foreground_pid, pids);
-    let until = Instant::now() + FOCUS_CONFIRM_TIMEOUT;
+    let until = Instant::now() + confirm;
     while !confirmed && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(50));
         confirmed = window::foreground_is_game(p.foreground_pid(), pids);
@@ -1349,6 +1353,7 @@ impl Engine {
         let p = Arc::clone(&self.platform);
         let pids = s.pids();
         let hint = s.main_hwnd.map(|h| h as isize);
+        let confirm = self.window_mode(s.game_id.as_ref()).focus_confirm();
         let me = Arc::clone(self);
         let mut sess = s.clone();
         let (sess, w, thawed) = blocking(move || {
@@ -1375,7 +1380,7 @@ impl Engine {
             let wait = if thawed.is_empty() || hint.is_none() { NO_WINDOW_GRACE } else { RESUME_WINDOW_TIMEOUT };
             let never = AtomicBool::new(false);
             let main = main_proc(&sess).map(|m| m.pid);
-            let w = recover_window(p.as_ref(), &pids, main, hint, wait, &never, &mut |st, note| me.window_stage(&mut sess, st, note));
+            let w = recover_window(p.as_ref(), &pids, main, hint, wait, confirm, &never, &mut |st, note| me.window_stage(&mut sess, st, note));
             (sess, w, thawed)
         })
         .await?;
@@ -1421,9 +1426,11 @@ impl Engine {
         }
         let p = Arc::clone(&self.platform);
         let pids = s.pids();
+        // La activación puede tardar en reflejarse (más en «Activación controlada»: cambio de modo
+        // de la pantalla completa exclusiva).
+        let confirm = self.window_mode(s.game_id.as_ref()).focus_confirm();
         let fg = blocking(move || {
-            // La activación puede tardar unos milisegundos en reflejarse.
-            let until = Instant::now() + FOCUS_CONFIRM_TIMEOUT;
+            let until = Instant::now() + confirm;
             loop {
                 let fg = p.foreground_pid();
                 if window::foreground_is_game(fg, &pids) || Instant::now() >= until {
@@ -1608,6 +1615,7 @@ impl Engine {
         let ctl = Arc::clone(&self.controller);
         let ids = tree::ids(&tree);
         let pids: Vec<u32> = tree.iter().map(|t| t.pid).collect();
+        let mode = self.window_mode(s.game_id.as_ref());
         let result = blocking(move || {
             let t0 = Instant::now();
             let p = ctl.platform();
@@ -1624,7 +1632,8 @@ impl Engine {
             let main_hwnd = pick_main_window(&p.candidate_windows(&pids), &pids, pids.last().copied(), None).map(|w| w.hwnd as i64);
             // Ventanas que se ocultarán de Alt+Tab y de la barra de tareas, con su estado original
             // (se lee ahora, antes de minimizarlas).
-            let plan = plan_hide(p.as_ref(), &pids, main_hwnd.map(|h| h as isize));
+            // «Activación controlada»: solo se minimizan (menos cambios en la ventana del juego).
+            let plan = if mode.hides_on_suspend() { plan_hide(p.as_ref(), &pids, main_hwnd.map(|h| h as isize)) } else { Vec::new() };
             for w in &windows {
                 // Un juego congelado no puede soltar el «siempre encima»: se le quita antes.
                 p.drop_topmost(*w);
@@ -1664,6 +1673,9 @@ impl Engine {
                     "suspensión: ventanas ocultas de Alt+Tab y de la barra de tareas"
                 );
                 let hide_note = match (hidden.len(), not_hidden.len()) {
+                    (0, 0) if !mode.hides_on_suspend() => {
+                        " Activación controlada: ventanas minimizadas, sin ocultarlas de Alt+Tab.".to_string()
+                    }
                     (0, 0) => String::new(),
                     (h, 0) => format!(" {h} ventana(s) oculta(s) de Alt+Tab y de la barra de tareas."),
                     (h, n) => format!(" {h} ventana(s) oculta(s) de Alt+Tab y de la barra de tareas; {n} no se pudo ocultar (el juego no lo procesó a tiempo)."),
@@ -1944,6 +1956,7 @@ impl Engine {
         let cancel = Arc::clone(&self.cancel_wait);
         cancel.store(false, Ordering::SeqCst);
         let devices_then = s.devices_fp;
+        let confirm = self.window_mode(s.game_id.as_ref()).focus_confirm();
         let me = Arc::clone(self);
         let t0 = Instant::now();
         // Etapa 1 (proceso) y etapa 2 (ventana) en un hilo de bloqueo; cada etapa se guarda y se
@@ -1988,7 +2001,7 @@ impl Engine {
             // no atiende mensajes); si no la tenía, solo una búsqueda breve.
             let wait = if hint.is_some() { RESUME_WINDOW_TIMEOUT } else { NO_WINDOW_GRACE };
             let main = main_proc(&s).map(|m| m.pid);
-            let w = recover_window(p.as_ref(), &pids, main, hint, wait, &cancel, &mut |st, note| me.window_stage(&mut s, st, note));
+            let w = recover_window(p.as_ref(), &pids, main, hint, wait, confirm, &cancel, &mut |st, note| me.window_stage(&mut s, st, note));
             tracing::info!(
                 session = %s.id,
                 game = ?s.game_id,
@@ -3049,6 +3062,7 @@ impl Engine {
         let h = self.compat_history(&game);
         let blocked = self.with_db(|db| db.settings().get(&setting_blocked(&game)))?;
         let never = self.with_db(|db| db.settings().get(&setting_never(&game)))?.is_some();
+        let window_mode = self.window_mode(Some(&game));
         let mut attempts = h.attempts.clone();
         attempts.reverse();
         Ok(json!({
@@ -3059,6 +3073,7 @@ impl Engine {
             "verifier": qr_compat::VERIFIER_VERSION,
             "policy_block": blocked,
             "never": never,
+            "window_mode": window_mode,
         }))
     }
 

@@ -90,6 +90,9 @@ async fn on_switcher_hotkey(engine: Arc<Engine>, state: Arc<tokio::sync::Mutex<U
 async fn on_ui_request(engine: Arc<Engine>, state: Arc<tokio::sync::Mutex<UiSpawn>>, hub: bool) {
     #[cfg(any(windows, nova_check_windows))]
     hotkey::allow_foreground(&ui_pids());
+    // «Activación controlada»: si el juego en primer plano no tolera que otra ventana se active
+    // encima, se minimiza antes (con límite) y después aparece la capa de NOVA.
+    engine.prepare_overlay().await;
     engine.emit(if hub { nova_ipc::Event::HubRequested } else { nova_ipc::Event::SwitcherRequested });
     if UI_CLIENTS.load(Ordering::SeqCst) > 0 {
         return;

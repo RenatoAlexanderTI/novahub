@@ -13,6 +13,10 @@ use nova_core::library::GameId;
 use nova_core::sessions::{ResumeStage, Session, SessionId, SessionProc, SessionTier};
 use nova_restore::platform::*;
 
+use crate::window_mode::{minimize_for_overlay, WindowMode};
+
+const STANDARD_CONFIRM: Duration = Duration::from_millis(400);
+
 use crate::quick_resume::{
     activation_for_test, externally_thawed, hide_windows, plan_hide, recover_window, still_frozen_by_nova, thaw_leftovers, unhide_windows,
 };
@@ -37,6 +41,12 @@ struct Script {
     styles: HashMap<isize, WindowStyle>,
     stuck: Vec<isize>,
     shown: Vec<(isize, bool)>,
+    /// Minimizar: lo que se pidió.
+    minimized: Vec<isize>,
+    /// Primer plano que Windows concede tarde (cambio de modo de pantalla completa exclusiva):
+    /// a partir de la consulta n.º `.0`, el primer plano pasa al proceso `.1`.
+    fg_after: Option<(usize, u32)>,
+    fg_polls: usize,
 }
 
 struct Scripted(Mutex<Script>);
@@ -82,6 +92,16 @@ impl ProcessPlatform for Scripted {
         vec![]
     }
     fn minimize(&self, _w: WindowRef) {}
+    fn minimize_async(&self, w: WindowRef) {
+        let mut s = self.0.lock().unwrap();
+        s.minimized.push(w.0);
+        if s.stuck.contains(&w.0) {
+            return; // encolado, pero el juego no lo procesa
+        }
+        for x in s.windows.iter_mut().filter(|x| x.hwnd == w.0) {
+            x.iconic = true;
+        }
+    }
     fn restore_focus(&self, _w: WindowRef) -> bool {
         false
     }
@@ -90,7 +110,14 @@ impl ProcessPlatform for Scripted {
     }
     fn request_close(&self, _pids: &[u32]) {}
     fn foreground_pid(&self) -> Option<u32> {
-        self.0.lock().unwrap().foreground
+        let mut s = self.0.lock().unwrap();
+        s.fg_polls += 1;
+        if let Some((n, pid)) = s.fg_after {
+            if s.fg_polls >= n {
+                s.foreground = Some(pid);
+            }
+        }
+        s.foreground
     }
     fn boot_time(&self) -> i64 {
         0
@@ -173,7 +200,7 @@ fn run(
     let mut stages = Vec::new();
     let never = AtomicBool::new(false);
     // El primer PID hace de ejecutable principal en estas pruebas.
-    let out = recover_window(&p, pids, pids.first().copied(), hint, wait, &never, &mut |st, _| stages.push(st));
+    let out = recover_window(&p, pids, pids.first().copied(), hint, wait, STANDARD_CONFIRM, &never, &mut |st, _| stages.push(st));
     (out, stages, p)
 }
 
@@ -366,7 +393,7 @@ fn resuming_shows_windows_again_main_last_and_minimized_for_focus_recovery() {
     // La recuperación de foco existente la restaura (Windows recuerda que estaba maximizada).
     let never = AtomicBool::new(false);
     p.0.lock().unwrap().grant = true;
-    let out = recover_window(&p, &[7, 8], Some(7), Some(0x10), Duration::from_secs(1), &never, &mut |_, _| {});
+    let out = recover_window(&p, &[7, 8], Some(7), Some(0x10), Duration::from_secs(1), STANDARD_CONFIRM, &never, &mut |_, _| {});
     assert_eq!(out.stage, ResumeStage::ForegroundConfirmed);
     assert!(out.restored);
 }
@@ -407,4 +434,47 @@ fn stale_or_reused_window_handles_are_never_restored() {
     let p = Scripted(Mutex::new(game_script()));
     let (hidden, _) = hide_windows(&p, plan_hide(&p, &[7, 8], Some(0x10)));
     assert_eq!(unhide_windows(&p, &hidden, &[], Duration::ZERO).shown, 0);
+}
+
+// ---------------------------------------------------------------- modo de foco y overlay
+
+#[test]
+fn controlled_activation_minimizes_only_the_game_before_the_overlay() {
+    let p = Scripted(Mutex::new(game_script()));
+    let prep = minimize_for_overlay(&p, &[7, 8], Duration::from_millis(500));
+    assert_eq!((prep.windows, prep.minimized), (2, 2), "{prep:?}");
+    let s = p.0.lock().unwrap();
+    assert_eq!(s.minimized, vec![0x10, 0x11], "principal y secundaria del juego");
+    let st = |h: isize| *s.windows.iter().find(|x| x.hwnd == h).unwrap();
+    assert!(st(0x10).iconic && st(0x11).iconic);
+    assert!(!st(0x12).iconic && !st(0x13).iconic, "herramientas y auxiliares no se tocan");
+    assert!(!st(0x99).iconic, "la ventana de otro programa nunca se minimiza");
+}
+
+#[test]
+fn already_minimized_or_unresponsive_windows_never_block_the_overlay() {
+    let mut sc = game_script();
+    sc.windows[1].iconic = true; // la secundaria ya estaba minimizada: no se vuelve a pedir
+    sc.stuck = vec![0x10]; // la principal no procesa «minimizar» (juego ocupado)
+    let p = Scripted(Mutex::new(sc));
+    let t = Instant::now();
+    let prep = minimize_for_overlay(&p, &[7, 8], Duration::from_millis(300));
+    assert!(t.elapsed() < Duration::from_millis(900), "con límite: la capa de NOVA aparece igual");
+    assert_eq!((prep.windows, prep.minimized), (1, 0), "{prep:?}");
+    assert_eq!(p.0.lock().unwrap().minimized, vec![0x10]);
+}
+
+#[test]
+fn controlled_activation_waits_for_a_slow_exclusive_fullscreen_switch() {
+    // Windows concede el primer plano ~1 s después de pedirlo (cambio de modo de pantalla completa
+    // exclusiva). En modo estándar NOVA no lo confirma (0,4 s) y lo deja en «Primer plano
+    // solicitado»; en «Activación controlada» espera hasta 3 s y lo confirma.
+    let script = || Script { windows: vec![win(0x10, 7, true, true)], fg_after: Some((20, 7)), ..Default::default() };
+    let never = AtomicBool::new(false);
+    for (mode, confirmed) in [(WindowMode::Standard, false), (WindowMode::Controlled, true)] {
+        let p = Scripted(Mutex::new(script()));
+        let out = recover_window(&p, &[7], Some(7), Some(0x10), Duration::from_secs(1), mode.focus_confirm(), &never, &mut |_, _| {});
+        assert_eq!(out.stage == ResumeStage::ForegroundConfirmed, confirmed, "{mode:?}: {:?}", out.stage);
+        assert!(out.restored, "la ventana minimizada se restaura en ambos modos");
+    }
 }

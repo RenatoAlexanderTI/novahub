@@ -673,6 +673,40 @@ async fn never_suspend_preference_blocks_suspension() {
     kill(pid_a);
 }
 
+/// Modo de foco y overlay por juego: se guarda, se informa, se valida y cambia la suspensión
+/// («Activación controlada»: sus ventanas no se ocultan de Alt+Tab). Sin un juego en primer plano,
+/// preparar la capa de NOVA no toca nada.
+#[tokio::test(flavor = "multi_thread")]
+async fn window_mode_is_per_game_and_changes_how_windows_are_handled() {
+    let t = tempfile::tempdir().unwrap();
+    let e = engine(&t.path().join("data"));
+    let a = add_game(&e, t.path(), "alpha").await;
+    assert_eq!(e.handle(Request::QrGameCompat { game_id: a.clone() }).await.unwrap()["window_mode"], "STANDARD");
+    let err = e.handle(Request::QrSetWindowMode { game_id: a.clone(), mode: "EXCLUSIVE".into() }).await.unwrap_err();
+    assert_eq!(err.code, "INVALID_ARGUMENT");
+    let r = e.handle(Request::QrSetWindowMode { game_id: a.clone(), mode: "CONTROLLED".into() }).await.unwrap();
+    assert_eq!(r["window_mode"], "CONTROLLED");
+    assert_eq!(r["label"], "Activación controlada");
+    assert_eq!(e.handle(Request::QrGameCompat { game_id: a.clone() }).await.unwrap()["window_mode"], "CONTROLLED");
+
+    e.handle(Request::GameLaunch { id: a.clone() }).await.unwrap();
+    let sa = wait_state(&e, &a, "RUNNING").await;
+    let sid = sa["id"].as_str().unwrap().to_string();
+    let pid_a = sa["processes"][0]["pid"].as_u64().unwrap();
+    // Linux sin sesión gráfica: no hay primer plano, así que la capa se muestra sin tocar el juego.
+    assert_eq!(e.prepare_overlay().await["action"], "none");
+    let s = e.handle(Request::SessionSuspend { id: sid.clone() }).await.unwrap();
+    assert_eq!(s["state"], "SUSPENDED", "{s}");
+    let ev = e.handle(Request::SessionEvents { id: sid.clone() }).await.unwrap().to_string();
+    assert!(ev.contains("Activación controlada: ventanas minimizadas, sin ocultarlas de Alt+Tab"), "{ev}");
+    let back = e.handle(Request::SessionResume { id: sid }).await.unwrap();
+    assert_eq!(back["state"], "RUNNING", "{back}");
+
+    e.handle(Request::QrSetWindowMode { game_id: a.clone(), mode: "STANDARD".into() }).await.unwrap();
+    assert_eq!(e.handle(Request::QrGameCompat { game_id: a.clone() }).await.unwrap()["window_mode"], "STANDARD");
+    kill(pid_a);
+}
+
 /// QR-S: Windows suspende/hiberna el equipo con una sesión suspendida y otra en marcha. Al volver,
 /// la suspendida sigue siendo la misma (PID + creación) y se puede reanudar; la que se cerró
 /// durante la suspensión se marca como perdida. Nada se reanuda solo.

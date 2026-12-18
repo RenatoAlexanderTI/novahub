@@ -94,6 +94,12 @@ export function QrCompatPanel({ gameId, refreshKey }: { gameId: string; refreshK
     if (r) void load();
   };
 
+  const setControlled = async (on: boolean) => {
+    const mode = on ? "CONTROLLED" : "STANDARD";
+    const r = await run(() => request({ method: "qr_set_window_mode", params: { game_id: gameId, mode } }));
+    if (r) void load();
+  };
+
   return (
     <div className={`qrc qrc--${tone}`}>
       <p className="qrc__status">
@@ -160,6 +166,16 @@ export function QrCompatPanel({ gameId, refreshKey }: { gameId: string; refreshK
           <span className="setting__hint">NOVA lo seguirá (tiempo de juego, cambio de juego), pero lo cerrarás tú: nunca lo congela.</span>
         </div>
         <Toggle label="No suspender nunca este juego" on={data.never ?? false} onChange={setNever} />
+      </div>
+      <div className="setting">
+        <div className="setting__text">
+          <span className="setting__title">Activación controlada</span>
+          <span className="setting__hint">
+            Para juegos que fallan si otra ventana se pone encima (pantalla completa exclusiva, pantalla negra al volver).
+            NOVA minimiza el juego antes de mostrar el Switcher y espera más a que vuelva al frente.
+          </span>
+        </div>
+        <Toggle label="Activación controlada" on={data.window_mode === "CONTROLLED"} onChange={setControlled} />
       </div>
       {canReevaluate && (
         <button className="btn btn--sm btn--quiet" onClick={reevaluate} {...focusable("button", `qrc:reeval:${gameId}`)}>

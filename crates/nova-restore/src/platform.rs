@@ -112,6 +112,11 @@ pub trait ProcessPlatform: Send + Sync {
     /// Ventanas visibles de nivel superior de esos procesos.
     fn windows_of(&self, pids: &[u32]) -> Vec<WindowRef>;
     fn minimize(&self, w: WindowRef);
+    /// Pide minimizar sin esperar a que el juego lo procese (`ShowWindowAsync`): nunca bloquea,
+    /// aunque la ventana no responda.
+    fn minimize_async(&self, w: WindowRef) {
+        self.minimize(w);
+    }
     /// Restaura y trae al frente. `true` si la ventana quedó en primer plano.
     fn restore_focus(&self, w: WindowRef) -> bool;
     /// ¿Responde la ventana? `None` si no se puede comprobar.

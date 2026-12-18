@@ -155,6 +155,13 @@ pub enum Request {
         game_id: String,
         never: bool,
     },
+    /// Modo de foco y overlay del juego: `STANDARD` o `CONTROLLED` («Activación controlada»: el
+    /// juego se minimiza antes de mostrar la capa de NOVA, sin ocultar ventanas al suspender y con
+    /// más tiempo para confirmar el primer plano).
+    QrSetWindowMode {
+        game_id: String,
+        mode: String,
+    },
     /// Continuidad ante suspensión/hibernación de Windows: fase, configuración de energía,
     /// último resultado de recuperación, diario y niveles de Quick Resume.
     PowerState,

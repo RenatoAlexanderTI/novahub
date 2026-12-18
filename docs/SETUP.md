@@ -88,6 +88,17 @@ cargo build -p nova-qr-lab
 target\debug\nova-qr-lab.exe qre-pcsx2 "C:\Program Files\PCSX2\pcsx2-qt.exe" "D:\PS2\juego.iso"
 ```
 
+### Activación controlada (juegos en pantalla completa exclusiva)
+
+Si un juego se queda en negro, se cuelga o pierde la imagen cuando aparece el Switcher encima,
+activa «Activación controlada» en su ficha (Biblioteca → juego → Quick Resume). Prueba con ventanas
+reales en Windows:
+
+```powershell
+cargo build -p nova-qr-lab
+target\debug\nova-qr-lab.exe overlay
+```
+
 ### Quick Resume con procesos reales
 
 ```powershell

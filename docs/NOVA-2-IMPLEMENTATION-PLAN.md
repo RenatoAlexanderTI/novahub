@@ -201,10 +201,26 @@ el equipo. NOVA nunca hiberna por su cuenta.
 | Restaurar | `launch_spec(Some(estado))` + `wait_running` + `load_state` | `-statefile <copia verificada>`. Confirma cuando la máquina está en marcha y el CRC y la serie coinciden; si la máquina está apagada (la carga falló), RESTORE_FAILED y el estado se conserva |
 | Laboratorio | `nova-qr-lab qre-pcsx2 <pcsx2-qt.exe> <iso>` | Guardar, cerrar, reabrir, confirmar, rechazar un estado alterado y comprobar la configuración intacta, con el PCSX2 real del usuario |
 
+### 5.8 Modo de foco y overlay por juego: «Activación controlada» (ADR-0011)
+
+Para juegos que no toleran que otra ventana se active encima (pantalla completa exclusiva). Se
+elige en la ficha del juego y se guarda en `qr.window.<juego>`.
+
+| Momento | Estándar | Activación controlada |
+|---|---|---|
+| Atajo del Switcher o de NOVA HUB con el juego delante | Capa encima del juego | `prepare_overlay`: el juego se minimiza (`ShowWindowAsync`, solo sus ventanas, identidad comprobada), espera ≤ 1,5 s y después aparece la capa |
+| Suspender | Minimizar + ocultar de Alt+Tab | Solo minimizar |
+| Confirmar el primer plano | 0,4 s | 3 s |
+
+Código: `nova-engine/src/window_mode.rs` (`WindowMode`, `minimize_for_overlay`, `prepare_overlay`),
+llamado por el agente antes de `SwitcherRequested`/`HubRequested`; `recover_window` recibe el tiempo
+de confirmación. Laboratorio en Windows: `nova-qr-lab overlay`.
+
 ## 6. IPC (protocolo 2)
 
 Peticiones nuevas: `qr_set_never`, `power_state`, `volume_get`, `volume_set {level?, delta?, muted?}`,
-`startup_config`, `startup_set {mode}`, `qr_set_resource_profile {profile}`, `system_hibernate {confirm}`.
+`startup_config`, `startup_set {mode}`, `qr_set_resource_profile {profile}`, `system_hibernate {confirm}`,
+`qr_set_window_mode {game_id, mode}` (`STANDARD` | `CONTROLLED`; `qr_game_compat` devuelve `window_mode`).
 Eventos nuevos: `power_changed {phase}`, `volume_changed {level, muted}`.
 Errores nuevos: `PROTOCOL_MISMATCH` (capa nativa), `CONFIRM_HIBERNATE` (pide confirmar; `data.summary`),
 `HIBERNATE_UNAVAILABLE`. Entradas nuevas del diario de energía: `HIBERNATE_REQUESTED`, `HIBERNATE_FAILED`.
@@ -228,7 +244,7 @@ Errores nuevos: `PROTOCOL_MISMATCH` (capa nativa), `CONFIRM_HIBERNATE` (pide con
 | QRE + QR-P con RetroArch real (guardar, cerrar, «apagado» simulado, reparación, doble daño) | correcto en Linux |
 | QRE de PCSX2 contra un PCSX2 simulado (PINE con el mismo formato y socket): pruebas unitarias, motor de extremo a extremo (`qre_pcsx2_pine_save_close_restore`) y `nova-qr-lab qre-pcsx2` | correcto en Linux (laboratorio 9/9). Las pruebas del adaptador también corren en Windows por TCP en la CI |
 | `npm run build` (tsc + Vite) | correcto |
-| `scripts/e2e-browser.mjs` contra el agente real (Linux) | 9/9 (incluye la fila «Hibernar» de Ajustes) |
+| `scripts/e2e-browser.mjs` contra el agente real (Linux) | 14/14 (incluye la fila «Hibernar» de Ajustes y el interruptor «Activación controlada» de la ficha del juego, guardado en el agente) |
 | `nova-qr-lab power prepare/verify` (Linux, mismo arranque; proceso muerto) | conservado 7/7; perdido detectado |
 | Tauri build (instalador), S3/S4/apagado reales, Core Audio y clave Run en un escritorio Windows | **no ejecutados** (sin equipo Windows interactivo) |
 
@@ -266,6 +282,9 @@ de juego (rollback).
 11. PCSX2 real (`nova-qr-lab qre-pcsx2`): nombre del estado `<serie> (<CRC>).99.p2s` en `sstates`,
     apagado de la máquina si `-statefile` falla, cierre con WM_CLOSE (con y sin «Confirmar apagado»),
     instalación portable y en «Documentos\PCSX2» (también redirigida a OneDrive).
+12. «Activación controlada»: `nova-qr-lab overlay`; con un juego real en pantalla completa
+    exclusiva, Ctrl+G y la combinación del mando (el juego se minimiza antes de la capa, sin pantalla
+    negra al volver), suspender y reanudar, y la confirmación del primer plano en ≤ 3 s.
 
 ## 10. Limitaciones conocidas
 
@@ -278,13 +297,13 @@ de juego (rollback).
 - La bandeja consulta el estado cada 5 s (no por eventos).
 - Notificaciones: se usan los avisos del agente (`agent_notice`) y los de la interfaz; no hay
   notificaciones nativas de Windows (toasts) en este ciclo.
-- El modo de compatibilidad de overlay/foco por juego no se implementó en este ciclo.
 
 ## 11. Hoja de ruta residual
 
 1. Validación en Windows (§9) y publicación de resultados en `docs/QUICK-RESUME-TESTING.md`.
 2. ~~Botón «Hibernar»~~: implementado (§5.6); falta validarlo en Windows (§9.10).
 3. ~~Adaptador PCSX2 por PINE~~: implementado (§5.7); falta la prueba con PCSX2 real (§9.11).
-4. Modo compatibilidad de foco/overlay configurable por juego y notificaciones nativas (toasts).
+4. ~~Modo de compatibilidad de foco/overlay por juego~~: implementado (§5.8); falta validarlo en Windows
+   (§9.12). Notificaciones nativas (toasts): pendientes.
 5. Volumen por aplicación (`IAudioSessionManager2`) si se demuestra útil.
 6. Bandeja por eventos del agente en lugar de sondeo.
