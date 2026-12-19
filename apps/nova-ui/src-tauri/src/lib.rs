@@ -114,8 +114,14 @@ async fn nova_request(link: tauri::State<'_, AgentLink>, request: Value) -> Resu
     // Peticiones que terminan con un juego en primer plano: esta interfaz acaba de recibir la
     // pulsación del usuario, así que es quien tiene el derecho de primer plano. Se lo cede al
     // agente y, si el agente aun así no lo consigue, activa ella la ventana (foreground.rs).
-    let wants_foreground =
-        matches!(req, Request::SessionResume { .. } | Request::SwitchTo { .. } | Request::GameLaunch { .. } | Request::SessionFocus { .. });
+    let wants_foreground = matches!(
+        req,
+        Request::SessionResume { .. }
+            | Request::StateRestore { .. }
+            | Request::SwitchTo { .. }
+            | Request::GameLaunch { .. }
+            | Request::SessionFocus { .. }
+    );
     if wants_foreground {
         if let Some(pid) = link.agent_pid().await {
             foreground::allow_for(pid);
@@ -489,6 +495,9 @@ pub fn run() {
                         tauri::http::Response::builder()
                             .header("Content-Type", content_type(&file))
                             .header("Cache-Control", "max-age=3600")
+                            // La interfaz lee los píxeles para el tinte del juego (lib/tint.ts). Este
+                            // protocolo solo existe dentro de la ventana de NOVA.
+                            .header("Access-Control-Allow-Origin", "*")
                             .body(bytes)
                             .expect("respuesta"),
                     ),

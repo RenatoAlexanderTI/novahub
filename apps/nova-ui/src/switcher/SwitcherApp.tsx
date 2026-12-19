@@ -1,19 +1,25 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Gamepad2, HardDrive, Keyboard, LayoutGrid, Loader2, MemoryStick, Moon, Volume1, Volume2, VolumeX } from "lucide-react";
+import { AlertTriangle, Home, LayoutGrid, Loader2, Moon, Pause, Play, Save, Volume1, Volume2, VolumeX, X } from "lucide-react";
 
 import { Cover, wideArt } from "../components/Cover";
+import { NovaMark } from "../components/NovaMark";
 import { SessionChip } from "../components/SessionChip";
+import { sessionWhen } from "../components/game/SessionCard";
+import { SessionMechanism } from "../components/qrx/Mechanism";
+import { Button } from "../components/ui/Button";
 import { PadHint } from "../components/ui/PadGlyph";
 import { useGamepad } from "../hooks/useGamepad";
 import { useInputModality, useSpatialNav } from "../hooks/useSpatialNav";
-import { FocusRing, focusable } from "../nav";
-import { artVersion, bytes, hasArt, nameHue, relative } from "../lib/format";
-import { BUSY, TIER_LABEL, visibleState } from "../lib/sessions";
+import { FocusRing, NavZone, focusable } from "../nav";
+import { artVersion, bytes, hasArt, nameHue } from "../lib/format";
+import { FAULT_TEXT, MECHANISM, changesText, keepText, mechanismOf, mismatchOf, retained } from "../lib/qrx";
+import { BUSY, VISIBLE_LABEL, visibleState } from "../lib/sessions";
+import { useTint } from "../lib/tint";
 import { BACKGROUND_MSG, bringToFront, outcomeOf } from "../lib/focus";
 import { motionAllowed } from "../lib/prefs";
 import { NovaError, artUrl, isTauri, onAgentEvent, onNativeReady, request, shell } from "../lib/transport";
 import { hibernateNow, hibernatePrompt } from "../lib/hibernate";
-import type { CloseCandidate, Game, PowerState, QuickResumeState, Session, VolumeState } from "../lib/types";
+import type { CloseCandidate, Game, PowerState, QrGameCompat, QuickResumeState, Session, VolumeState, WindowMode } from "../lib/types";
 import { sound } from "./sound";
 
 /** Un elemento del Switcher: una sesión (con o sin juego en la biblioteca) o un juego. */
@@ -35,8 +41,8 @@ interface Confirm {
 const LIBRARY_LIMIT = 14;
 
 /**
- * NOVA Switcher: capa sobre el juego para cambiar de partida.
- * Filas: Ahora (juego activo) · Quick Resume (sesiones recuperables) · Biblioteca (juegos).
+ * NOVA Switcher: panel lateral sobre el juego, que sigue a la vista, para cambiar de partida.
+ * Bloques: Ahora (juego activo y sus acciones), Quick Resume (sesiones) y Abrir otro juego.
  * Todo lo que muestra viene del agente: no hay estados ni cifras inventadas.
  */
 export function SwitcherApp() {
@@ -59,6 +65,9 @@ export function SwitcherApp() {
   const [volume, setVolume] = useState<VolumeState | null>(null);
   const [volumeShownAt, setVolumeShownAt] = useState(0);
   const [volumeError, setVolumeError] = useState<string | null>(null);
+  /** Modo de foco y overlay del juego en curso: con «Activación controlada» el juego se minimizó
+   *  antes de abrir el Switcher (no se ve debajo); en el modo estándar sigue visible. */
+  const [nowWindowMode, setNowWindowMode] = useState<{ gameId: string; mode: WindowMode; compat: string } | null>(null);
 
   useSpatialNav();
   useInputModality();
@@ -132,7 +141,7 @@ export function SwitcherApp() {
     })();
     offs.push(
       onAgentEvent((ev) => {
-        if (ev.kind === "session_changed" || ev.kind === "library_changed") load();
+        if (ev.kind === "session_changed" || ev.kind === "library_changed" || ev.kind === "qrx_changed") load();
         if (ev.kind === "volume_changed") {
           setVolume({ level: ev.level, muted: ev.muted });
           setVolumeShownAt(Date.now());
@@ -166,16 +175,29 @@ export function SwitcherApp() {
   const nowItem: Item | null = active
     ? { key: `s:${active.id}`, name: active.game_name, game: active.game_id ? byId.get(active.game_id) ?? null : null, session: active }
     : null;
+  const nowGameId = active?.state === "RUNNING" ? active.game_id ?? null : null;
+  useEffect(() => {
+    if (!open || !nowGameId) return;
+    let cancelled = false;
+    request<QrGameCompat>({ method: "qr_game_compat", params: { game_id: nowGameId } })
+      .then((c) => !cancelled && setNowWindowMode({ gameId: nowGameId, mode: c.window_mode ?? "STANDARD", compat: c.compat.label }))
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [open, epoch, nowGameId]);
   const all = [nowItem, ...resumeRow, ...libraryRow].filter(Boolean) as Item[];
   const focused = all.find((i) => i.key === focusKey) ?? nowItem ?? all[0] ?? null;
-  const hue = focused ? nameHue(focused.name) : 36;
+  const hue = focused ? nameHue(focused.name) : 160;
+  useTint(focused?.game, open);
+  const clock = new Date().toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" });
 
   // ---------------------------------------------------------------- acciones
 
   const fail = useCallback((e: unknown) => {
     sound.error();
     setBusy(null);
-    setError(e instanceof NovaError ? e.message : String(e));
+    setError(e instanceof Error ? e.message : String(e));
   }, []);
 
   const switchTo = useCallback(
@@ -187,7 +209,7 @@ export function SwitcherApp() {
       const verb = item.session ? "Reanudando" : "Abriendo";
       // Transición: la portada elegida se expande sobre el Switcher mientras ocurre el cambio real.
       const from = (document.activeElement as HTMLElement | null)?.querySelector(".sw-card__art")?.getBoundingClientRect() ?? null;
-      setLaunching({ item, from, verb: prev && active?.tier !== "QR0" ? `Suspendiendo ${prev} · ${verb.toLowerCase()}` : verb });
+      setLaunching({ item, from, verb: prev && active?.tier !== "QR0" ? `Suspendiendo ${prev} y ${verb.toLowerCase()}` : verb });
       setPhase("switching");
       setBusy(null);
       sound.switchGame();
@@ -222,6 +244,24 @@ export function SwitcherApp() {
           // Falta memoria: NOVA propone qué sesión cerrar, pero solo la cierra si el usuario acepta.
           setBusy(null);
           setConfirm(offerClose(candidate, e.message, item.name, load));
+          return;
+        }
+        const env = mismatchOf(e);
+        const saved = item.session;
+        if (env && saved) {
+          if (!env.canAccept) {
+            fail(new Error(`${item.name} no se puede reanudar: ${env.changes.map((c) => c.message).join(" ")}`));
+            return;
+          }
+          setConfirm({
+            title: `${item.name} ha cambiado desde que se guardó`,
+            body: `${changesText(env.changes)}\n\nEl estado puede no cargar bien. Si lo intentas, el archivo guardado no se modifica.`,
+            accept: "Reanudar de todas formas",
+            run: async () => {
+              await request({ method: "session_accept_environment", params: { id: saved.id } });
+              void switchTo(item);
+            },
+          });
           return;
         }
         if (e instanceof NovaError && e.code === "CONFIRM_QR0") {
@@ -313,6 +353,40 @@ export function SwitcherApp() {
       }
     },
     [load],
+  );
+
+  /** Acciones del juego en curso sin salir del panel: suspender y guardar un estado. */
+  const suspendNow = useCallback(
+    async (s: Session) => {
+      sound.select();
+      setError(null);
+      setBusy(`Suspendiendo ${s.game_name}…`);
+      try {
+        await request({ method: "session_suspend", params: { id: s.id } });
+        setBusy(null);
+        load();
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [fail, load],
+  );
+  const saveNow = useCallback(
+    async (s: Session) => {
+      sound.select();
+      setError(null);
+      setBusy(`Guardando un estado de ${s.game_name}…`);
+      const name = `Estado del ${new Date().toLocaleString("es", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`;
+      try {
+        await request({ method: "state_save", params: { session_id: s.id, name } });
+        setBusy(`${name} guardado.`);
+        window.setTimeout(() => setBusy(null), 1800);
+        load();
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [fail, load],
   );
 
   /**
@@ -436,41 +510,56 @@ export function SwitcherApp() {
 
   if (!open) return <div className="sw sw--closed" aria-hidden />;
 
-  // Fondo: el arte del juego actual (continuidad: el Switcher se abre «sobre» el juego).
-  const backdrop = nowItem?.game && wideArt(nowItem.game) ? nowItem.game : null;
+  // Fondo: el Switcher se abre «sobre» el juego. Si el juego sigue en pantalla (modo estándar),
+  // se ve el juego en vivo debajo de la capa; el arte solo lo sustituye cuando el juego no está
+  // visible: se minimizó por «Activación controlada» o no está en marcha.
+  const liveBehind = !!nowGameId && !(nowWindowMode?.gameId === nowGameId && nowWindowMode.mode === "CONTROLLED");
+  const backdrop = !liveBehind && nowItem?.game && wideArt(nowItem.game) ? nowItem.game : null;
   const pressure = qr?.pressure ?? "UNKNOWN";
   const mem = qr?.memory;
   const ramUsedPct = mem?.ram_total_bytes && mem.ram_available_bytes != null ? 1 - mem.ram_available_bytes / mem.ram_total_bytes : null;
 
-  const card = (item: Item, size: "now" | "qr" | "lib", index: number, first = false) => {
+  const vram = mem?.gpu_dedicated_used_bytes ?? null;
+  const pressureText = { NORMAL: null, HIGH: "Memoria alta", CRITICAL: "Memoria crítica", UNKNOWN: "Presión no medida" }[pressure];
+
+  const hover = (e: React.MouseEvent<HTMLElement>) => document.documentElement.dataset.input === "mouse" && e.currentTarget.focus({ preventScroll: true });
+  /** Fila de sesión o ficha de juego: un solo botón navegable. */
+  const card = (item: Item, size: "now" | "qr" | "lib", first = false) => {
     const s = item.session;
     const vs = s ? visibleState(s) : null;
     const disabled = !!s && BUSY.includes(s.state);
+    const r = s ? retained(s) : null;
     return (
       <button
         key={item.key}
         ref={first ? firstRef : undefined}
         className={`sw-card sw-card--${size}`}
-        style={{ "--i": index } as React.CSSProperties}
-        {...focusable("card", `sw:${item.key}`, { ring: ".sw-card__art" })}
+        {...focusable("card", `sw:${item.key}`, size === "lib" ? { ring: ".sw-card__art" } : {})}
         aria-disabled={disabled || undefined}
-        aria-label={`${item.name}${vs ? `, ${vs}` : ""}`}
+        aria-label={`${item.name}${vs ? `, ${VISIBLE_LABEL[vs]}` : ""}`}
         onFocus={() => setFocusKey(item.key)}
-        onMouseEnter={(e) => document.documentElement.dataset.input === "mouse" && e.currentTarget.focus({ preventScroll: true })}
+        onMouseEnter={hover}
         onClick={() => activate(item)}
       >
         <span className="sw-card__art">
           {item.game ? <Cover game={item.game} kind={size === "now" ? wideArt(item.game) ?? "COVER" : "COVER"} /> : <span className="sw-card__orphan">{item.name}</span>}
         </span>
-        {size !== "lib" && vs && (
-          <span className="sw-card__meta">
-            <SessionChip state={vs} compact />
-          </span>
-        )}
-        <span className="sw-card__name">{item.name}</span>
+        <span className="sw-card__text">
+          <span className="sw-card__name">{item.name}</span>
+          {s && size === "qr" && r && (
+            <>
+              <span className="sw-card__tags">
+                <SessionMechanism s={s} size="sm" />
+                {vs !== "suspended" && vs !== "saved" && <SessionChip state={vs!} compact />}
+              </span>
+              <span className="sw-card__facts num">{[sessionWhen(s), r.disk ? `${r.disk} en disco` : `RAM ${r.ram}`, r.disk ? null : `VRAM ${r.vram}`].filter(Boolean).join(", ")}</span>
+            </>
+          )}
+        </span>
       </button>
     );
   };
+  const now = nowItem?.session ?? null;
 
   return (
     <div className={`sw sw--${phase}`} style={{ "--h": hue } as React.CSSProperties} key={epoch} onContextMenu={(e) => e.preventDefault()}>
@@ -481,110 +570,136 @@ export function SwitcherApp() {
           <img src={artUrl(backdrop.id, wideArt(backdrop)!, artVersion(backdrop, wideArt(backdrop)!))} alt="" draggable={false} />
         </div>
       )}
-      <header className="sw__top">
-        <span className="sw__brand">NOVA</span>
-        <div className="sw__mem" title="Valores medidos por NOVA Agent">
-          <MemoryStick size={15} />
-          <span>
-            RAM {ramUsedPct != null ? `${Math.round(ramUsedPct * 100)} %` : "no disponible"}
-            <span className="sw__mem-sub"> · libre {bytes(mem?.ram_available_bytes)}</span>
+
+      <aside className="sw-panel" aria-label="NOVA Switcher">
+        <header className="sw-panel__head">
+          <span className="sw-panel__brand">
+            <NovaMark /> NOVA
           </span>
-          <span className={`sw__pressure sw__pressure--${pressure.toLowerCase()}`}>
-            {pressure === "NORMAL" ? "Memoria estable" : pressure === "HIGH" ? "Memoria alta" : pressure === "CRITICAL" ? "Memoria crítica" : "Presión no medida"}
-          </span>
-          {qr?.capacity && qr.native_suspended + (active && active.tier === "QR1" ? 1 : 0) > 0 && (
-            <span className={`sw__capacity sw__capacity--${qr.capacity.capacity.toLowerCase()}`} title={qr.capacity.reasons.join(" ")}>
-              {CAPACITY_LABEL[qr.capacity.capacity]}
+          <span className="sw-panel__clock num">{clock}</span>
+        </header>
+
+        <div className="sw-meters" title="Valores medidos por NOVA Agent">
+          <div className="sw-meter" data-tone={pressure === "CRITICAL" ? "bad" : pressure === "HIGH" ? "warn" : undefined}>
+            <span>RAM</span>
+            <strong className="num">{ramUsedPct != null ? `${Math.round(ramUsedPct * 100)} %` : "No disponible"}</strong>
+            <span className="sw-meter__bar" aria-hidden>
+              <span style={{ transform: `scaleX(${ramUsedPct ?? 0})` }} />
             </span>
-          )}
-          {qr && (
-            <span className="sw__slots">
-              Suspendidos {qr.native_suspended}
-              {qr.max_native_suspended != null ? `/${qr.max_native_suspended}` : ""}
-            </span>
-          )}
+            <small>{pressureText ?? (mem?.ram_available_bytes != null ? `${bytes(mem.ram_available_bytes)} libres` : "Sin medir")}</small>
+          </div>
+          <div className="sw-meter">
+            <span>VRAM en uso</span>
+            <strong className="num">{vram != null ? bytes(vram) : "No disponible"}</strong>
+            <small>{qr?.capacity ? CAPACITY_LABEL[qr.capacity.capacity] : "Sin datos del agente"}</small>
+          </div>
         </div>
-      </header>
 
-      <main className="sw__body">
-        {error && (
-          <div className="sw__alert" role="alert">
-            <AlertTriangle size={16} />
-            <span>{error}</span>
-          </div>
-        )}
-
-        <section className="sw-row sw-row--now" aria-label="Ahora" data-nav-zone="sw-now" data-nav-axis="x">
-          <h2 className="sw-row__title">Ahora</h2>
-          {nowItem ? (
-            <div className="sw-now">
-              {card(nowItem, "now", 0, true)}
-              <div className="sw-now__info">
-                <p className="sw-now__name">{nowItem.name}</p>
-                <p className="sw-now__line">
-                  {TIER_LABEL[nowItem.session!.tier]}
-                  {nowItem.session!.emulator ? ` · ${nowItem.session!.emulator}` : ""}
-                </p>
-                {nowItem.session!.detail && <p className="sw-now__detail">{nowItem.session!.detail}</p>}
-              </div>
+        <main className="sw-panel__body">
+          {error && (
+            <div className="sw__alert" role="alert">
+              <AlertTriangle size={16} />
+              <span>{error}</span>
             </div>
-          ) : (
-            <p className="sw-row__empty">No hay ningún juego abierto desde NOVA.</p>
           )}
-        </section>
 
-        <section className="sw-row" aria-label="Quick Resume" data-nav-zone="sw-qr" data-nav-axis="x">
-          <h2 className="sw-row__title">
-            Quick Resume <span className="sw-row__count">{resumeRow.length}</span>
-          </h2>
-          {resumeRow.length ? (
-            <div className="sw-strip">{resumeRow.map((it, i) => card(it, "qr", i + 1, !nowItem && i === 0))}</div>
-          ) : (
-            <p className="sw-row__empty">Cuando cambies de juego, el anterior quedará aquí, listo para volver.</p>
-          )}
-        </section>
+          <section className="sw-sec" aria-label="Ahora">
+            <h2 className="sw-sec__title">Ahora</h2>
+            {nowItem && now ? (
+              <>
+                <NavZone id="sw-now" axis="x">
+                  {card(nowItem, "now", true)}
+                </NavZone>
+                <p className="sw-now__line">
+                  <SessionChip state={visibleState(now)} compact />
+                  <span>
+                    {keepText(now)}
+                    {now.emulator ? `, ${now.emulator}` : ""}
+                    {nowWindowMode?.gameId === now.game_id ? `. ${nowWindowMode.compat}` : ""}
+                  </span>
+                </p>
+                {now.fault && <p className="sw-now__detail">{FAULT_TEXT[now.fault].text}</p>}
+                {now.detail && <p className="sw-now__detail">{now.detail}</p>}
+                <NavZone id="sw-now-actions" axis="x" className="sw-now__actions">
+                  <Button size="sm" icon={<Play size={15} fill="currentColor" />} onClick={() => activate(nowItem)} focusKey="sw:now:back">
+                    Volver
+                  </Button>
+                  {now.actions.includes("suspend") && (
+                    <Button size="sm" icon={<Pause size={15} />} onClick={() => void suspendNow(now)} disabled={!!busy} focusKey="sw:now:suspend">
+                      Suspender
+                    </Button>
+                  )}
+                  {now.actions.includes("save_state") && (
+                    <Button size="sm" icon={<Save size={15} />} onClick={() => void saveNow(now)} disabled={!!busy} focusKey="sw:now:save">
+                      Guardar estado
+                    </Button>
+                  )}
+                  {(now.actions.includes("close") || now.actions.includes("force_close")) && (
+                    <Button size="sm" variant="quiet" icon={<X size={16} />} onClick={() => secondary(nowItem)} focusKey="sw:now:close">
+                      Cerrar
+                    </Button>
+                  )}
+                </NavZone>
+              </>
+            ) : (
+              <p className="sw-sec__empty">No hay ningún juego abierto desde NOVA.</p>
+            )}
+          </section>
 
-        <section className="sw-row" aria-label="Biblioteca" data-nav-zone="sw-lib" data-nav-axis="x">
-          <h2 className="sw-row__title">Biblioteca</h2>
-          <div className="sw-strip sw-strip--lib">
-            {libraryRow.map((it, i) => card(it, "lib", i + 1 + resumeRow.length, !nowItem && !resumeRow.length && i === 0))}
-            <button
-              className="sw-card sw-card--lib sw-card--more"
-              {...focusable("card", "sw:more")}
-              style={{ "--i": libraryRow.length + resumeRow.length + 1 } as React.CSSProperties}
-              onClick={() => shell.showMain("library")}
-              onMouseEnter={(e) => document.documentElement.dataset.input === "mouse" && e.currentTarget.focus({ preventScroll: true })}
-            >
-              <LayoutGrid size={22} />
-              <span>Toda la biblioteca</span>
-            </button>
-          </div>
-        </section>
+          <section className="sw-sec" aria-label="Quick Resume">
+            <h2 className="sw-sec__title">
+              Quick Resume
+              {qr && (
+                <span className="sw-sec__count num">
+                  {qr.native_suspended}
+                  {qr.max_native_suspended != null ? ` de ${qr.max_native_suspended}` : ""} en memoria
+                </span>
+              )}
+            </h2>
+            {resumeRow.length ? (
+              <NavZone id="sw-qr" axis="y" className="sw-list">
+                {resumeRow.map((it, i) => card(it, "qr", !nowItem && i === 0))}
+              </NavZone>
+            ) : (
+              <p className="sw-sec__empty">Cuando cambies de juego, el anterior quedará aquí, listo para volver.</p>
+            )}
+          </section>
 
-      </main>
+          <section className="sw-sec" aria-label="Abrir otro juego">
+            <h2 className="sw-sec__title">Abrir otro juego</h2>
+            <NavZone id="sw-lib" axis="x" className="sw-strip">
+              {libraryRow.map((it, i) => card(it, "lib", !nowItem && !resumeRow.length && i === 0))}
+              <button className="sw-card sw-card--lib sw-card--more" {...focusable("card", "sw:more")} onClick={() => shell.showMain("library")} onMouseEnter={hover}>
+                <LayoutGrid size={22} />
+                <span>Toda la biblioteca</span>
+              </button>
+            </NavZone>
+          </section>
+        </main>
+
+        {focused?.session && focused !== nowItem && <FocusDetail s={focused.session} />}
+
+        <footer className="sw-panel__foot">
+          <NavZone id="sw-foot" axis="x" className="sw-foot__actions">
+            <Button size="sm" icon={<Home size={16} />} onClick={goHome} focusKey="sw:home">
+              Ir a NOVA
+            </Button>
+            {canHibernate && (
+              <Button size="sm" variant="quiet" icon={<Moon size={16} />} onClick={() => void askHibernate()} focusKey="sw:hibernate">
+                Hibernar
+              </Button>
+            )}
+          </NavZone>
+          <p className="sw-legend">
+            <Hint k="Enter" pad="A" label={focused?.session === active && active ? "Volver" : focused?.session ? "Reanudar" : "Jugar"} />
+            {focused?.session && <SecondaryHint s={focused.session} />}
+            <Hint k="Esc" pad="B" label={active ? "Al juego" : "Salir"} />
+            <Hint k="− / +" pad="LT" label={<><span className="only-pad">/ RT </span>Volumen</>} />
+          </p>
+        </footer>
+      </aside>
 
       {volumeVisible && <VolumeOsd v={volume} error={volumeError} />}
-      <div className="sw-detail-slot">{focused?.session && focused !== nowItem ? <FocusDetail s={focused.session} /> : <div className="sw-detail" />}</div>
-
-      <footer className="sw__legend">
-        <span className="sw__legend-mode" aria-hidden>
-          <Keyboard size={14} className="only-kbd" />
-          <Gamepad2 size={14} className="only-pad" />
-        </span>
-        <Hint k="Enter" pad="A" label={focused?.session === active && active ? "Volver al juego" : focused?.session ? "Reanudar" : "Jugar"} />
-        {focused?.session && <SecondaryHint s={focused.session} />}
-        <Hint k="Esc" pad="B" label={active ? "Volver al juego" : "Salir"} />
-        <Hint k="Inicio" pad="View" label="NOVA" />
-        <Hint k="− / +" pad="LT" label={<><span className="only-pad">/ RT </span>Volumen</>} />
-        {canHibernate && (
-          <button className="sw__open-main sw__hibernate" onClick={askHibernate} {...focusable("button", "sw:hibernate")}>
-            <Moon size={16} aria-hidden /> Hibernar
-          </button>
-        )}
-        <button className="sw__open-main" onClick={goHome} {...focusable("button", "sw:home")}>
-          Ir a NOVA
-        </button>
-      </footer>
 
       {launching && <SwitchLaunch item={launching.item} from={launching.from} verb={launching.verb} />}
 
@@ -695,10 +810,10 @@ function forceClose(s: Session, reload: () => void, setBusy: (b: string | null) 
 }
 
 const CONTINUITY_LABEL: Record<string, string> = {
-  SYSTEM_SUSPENDED: "Windows se suspendió con este juego en pausa",
-  PRESERVED: "Conservado tras la suspensión o hibernación de Windows (mismo proceso, verificado)",
-  LOST: "Se perdió con el apagado o el reinicio de Windows",
-  RECOVERY_FAILED: "No se pudo comprobar al volver de la suspensión",
+  SYSTEM_SUSPENDED: "Windows se suspendió con este juego en pausa.",
+  PRESERVED: "Conservado tras suspender o hibernar Windows: mismo proceso, comprobado.",
+  LOST: "Se perdió con el apagado o el reinicio de Windows.",
+  RECOVERY_FAILED: "No se pudo comprobar al volver de la suspensión.",
 };
 
 /** Indicador de volumen (OSD) del Switcher. */
@@ -728,31 +843,20 @@ function Hint({ k, pad, label }: { k: string; pad: string; label: React.ReactNod
   return <PadHint b={pad} k={k} label={label} />;
 }
 
+/** Qué le pasa a la sesión enfocada: si se pierde al apagar, cuánto tarda en volver y avisos. */
 function FocusDetail({ s }: { s: Session }) {
-  const facts: string[] = [];
-  const live = s.live;
-  if (s.state === "SUSPENDED") {
-    facts.push(`Suspendido ${relative(s.captured_at).toLowerCase()}`);
-    if (s.resident_ram_freed_bytes != null) facts.push(`liberó ${bytes(s.resident_ram_freed_bytes)} de RAM`);
-    if (live?.commit != null) facts.push(`retiene ${bytes(live.commit)} comprometida`);
-    if (live?.vram_dedicated != null) facts.push(`${bytes(live.vram_dedicated)} de VRAM`);
-    if (live?.cpu_ms_while_suspended != null) facts.push(live.cpu_ms_while_suspended === 0 ? "sin uso de CPU" : `${live.cpu_ms_while_suspended} ms de CPU desde que se suspendió`);
-  }
-  if (s.state === "CLOSING") facts.push("Esperando a que el juego se cierre");
-  if (s.state === "SAVED" && s.checkpoint) facts.push(`Guardado ${relative(s.checkpoint.saved_at).toLowerCase()} · ${bytes(s.checkpoint.bytes)} en disco · sin RAM ni VRAM retenidas`);
-  if (s.resume_median_ms != null) facts.push(`vuelve en ~${s.resume_median_ms < 1000 ? `${s.resume_median_ms} ms` : `${(s.resume_median_ms / 1000).toFixed(1)} s`}`);
+  const back = s.resume_median_ms != null ? ` Vuelve en unos ${s.resume_median_ms < 1000 ? `${s.resume_median_ms} ms` : `${(s.resume_median_ms / 1000).toFixed(1)} s`}.` : "";
+  const warn = s.recover_note ?? (s.fault ? FAULT_TEXT[s.fault].text : s.detail) ?? s.qrx?.environment?.changes[0]?.message;
   return (
-    <aside className="sw-detail" aria-live="polite">
-      <p className="sw-detail__tier">
-        {s.tier === "QRE" ? <HardDrive size={14} /> : <MemoryStick size={14} />}
-        {TIER_LABEL[s.tier]}
-        {s.tier === "QR1" && " · sobrevive a la suspensión y la hibernación; no a apagar ni reiniciar"}
-        {s.tier === "QRE" && " · sobrevive también a apagar y reiniciar"}
+    <div className="sw-detail" aria-live="polite">
+      <p>
+        {MECHANISM[mechanismOf(s)].explain}
+        {back}
       </p>
-      {s.continuity && CONTINUITY_LABEL[s.continuity] && <p className={`sw-detail__continuity is-${s.continuity.toLowerCase()}`}>{CONTINUITY_LABEL[s.continuity]}</p>}
-      {facts.length > 0 && <p className="sw-detail__facts">{facts.join(" · ")}</p>}
-      {(s.recover_note || s.detail) && <p className="sw-detail__note">{s.recover_note ?? s.detail}</p>}
-    </aside>
+      {s.continuity && CONTINUITY_LABEL[s.continuity] && <p>{CONTINUITY_LABEL[s.continuity]}</p>}
+      {s.state === "CLOSING" && <p>Esperando a que el juego se cierre.</p>}
+      {warn && <p className="sw-detail__note">{warn}</p>}
+    </div>
   );
 }
 

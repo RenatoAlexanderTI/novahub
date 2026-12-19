@@ -2410,6 +2410,7 @@ dependencies = [
  "libc",
  "nova-core",
  "nova-database",
+ "nova-gpulab",
  "nova-ipc",
  "nova-launcher",
  "nova-memory",
@@ -2422,6 +2423,16 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "nova-gpulab"
+version = "0.2.0"
+dependencies = [
+ "nova-memory",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -2488,6 +2499,7 @@ dependencies = [
  "nova-core",
  "nova-database",
  "nova-engine",
+ "nova-gpulab",
  "nova-ipc",
  "nova-memory",
  "nova-providers",
@@ -2496,6 +2508,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "windows",
 ]
 
 [[package]]

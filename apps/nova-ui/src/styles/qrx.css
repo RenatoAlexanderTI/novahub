@@ -1,0 +1,542 @@
+/* =====================================================================================
+ * QR-X en la interfaz: cómo se conserva cada partida, tarjetas de sesión, inspector, estados
+ * guardados y pruebas de hibernación. Memoria = azul + icono de RAM; disco = violeta + icono de
+ * disco. Siempre con texto: el color nunca es la única señal.
+ * ===================================================================================== */
+
+/* ── Mecanismo ── */
+.mech {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(7 * var(--u));
+  height: calc(30 * var(--u));
+  padding: 0 calc(11 * var(--u)) 0 calc(9 * var(--u));
+  border-radius: calc(6 * var(--u));
+  font-size: var(--t-small);
+  font-weight: 640;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--text-2);
+  background: var(--fill);
+}
+.mech svg {
+  flex: none;
+  width: calc(16 * var(--u));
+  height: calc(16 * var(--u));
+}
+.mech--mem {
+  color: var(--mem);
+  background: var(--mem-soft);
+}
+.mech--disk {
+  color: var(--disk);
+  background: var(--disk-soft);
+}
+.mech--sm {
+  height: auto;
+  padding: 0;
+  background: none;
+  font-size: var(--t-small);
+}
+/* Sobre el arte del juego el fondo translúcido no garantiza el contraste: se usa uno sólido. */
+.hero__line .mech,
+.detail__line .mech {
+  background: color-mix(in oklab, currentColor 14%, var(--sky-1));
+}
+
+/* ── Estado (chip) ── */
+.chip,
+.session-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(7 * var(--u));
+  height: calc(28 * var(--u));
+  padding: 0 calc(10 * var(--u));
+  border-radius: calc(6 * var(--u));
+  background: rgb(var(--c-void) / 0.88);
+  color: var(--text);
+  font-size: var(--t-micro);
+  font-weight: 680;
+  line-height: 1;
+  white-space: nowrap;
+  --dot: var(--text-3);
+}
+.session-chip {
+  background: var(--fill);
+  font-size: var(--t-small);
+  height: calc(30 * var(--u));
+}
+.session-chip--compact {
+  height: auto;
+  padding: 0;
+  background: none;
+}
+.chip__dot,
+.session-chip__dot {
+  flex: none;
+  width: calc(8 * var(--u));
+  height: calc(8 * var(--u));
+  border-radius: 50%;
+  background: var(--dot);
+}
+.chip--playing,
+.session-chip--playing {
+  --dot: var(--ok);
+}
+.chip--suspended,
+.session-chip--suspended {
+  --dot: var(--mem);
+}
+.chip--saved,
+.session-chip--saved {
+  --dot: var(--disk);
+}
+.chip--background,
+.chip--resuming,
+.chip--suspending,
+.chip--starting,
+.chip--closing,
+.session-chip--background,
+.session-chip--resuming,
+.session-chip--suspending,
+.session-chip--starting,
+.session-chip--closing {
+  --dot: var(--warn);
+}
+.chip--lost,
+.chip--error,
+.session-chip--lost,
+.session-chip--error {
+  --dot: var(--bad);
+  color: var(--bad-text);
+}
+.session-chip[aria-busy] .session-chip__dot {
+  animation: chip-pulse 1s var(--ease-in-out) infinite alternate;
+}
+@keyframes chip-pulse {
+  to {
+    opacity: 0.25;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .session-chip[aria-busy] .session-chip__dot {
+    animation: none;
+  }
+}
+.gcard .chip,
+.htile .chip,
+.scard .chip {
+  position: absolute;
+  left: calc(10 * var(--u));
+  top: calc(10 * var(--u));
+}
+
+/* ── Tarjeta de sesión ── */
+.scard {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  width: var(--card-w-wide);
+  border-radius: var(--radius-lg);
+  background: var(--pane);
+  overflow: hidden;
+  text-align: left;
+  transition: background-color var(--t-fast) var(--ease-out);
+}
+:root[data-input="mouse"] .scard:hover,
+.scard[data-selected] {
+  background: var(--pane-2);
+}
+.scard__art {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 8;
+  overflow: hidden;
+  background: var(--sky-3);
+}
+.scard__art > .cover,
+.scard__art > .wide {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.scard__body {
+  display: flex;
+  flex-direction: column;
+  gap: calc(8 * var(--u));
+  padding: calc(14 * var(--u)) calc(18 * var(--u)) calc(18 * var(--u));
+}
+.scard__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(14 * var(--u));
+}
+.scard__name {
+  min-width: 0;
+  font-size: calc(18 * var(--u));
+  font-weight: 650;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scard__facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(2 * var(--u)) calc(16 * var(--u));
+  font-size: var(--t-small);
+  color: var(--text-2);
+}
+
+/* ── Vista Quick Resume: sesiones a la izquierda, inspector a la derecha ── */
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--inspector-w);
+  gap: calc(32 * var(--u));
+  align-items: start;
+}
+.split__main {
+  display: flex;
+  flex-direction: column;
+  gap: calc(36 * var(--u));
+  min-width: 0;
+}
+.sgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(360 * var(--u)), 1fr));
+  gap: calc(20 * var(--u));
+}
+.sgrid .scard {
+  width: auto;
+}
+.inspector {
+  border-radius: var(--radius-lg);
+  background: var(--pane);
+  overflow: hidden;
+}
+.inspector__body {
+  display: flex;
+  flex-direction: column;
+  gap: calc(22 * var(--u));
+  padding: calc(24 * var(--u)) calc(26 * var(--u)) calc(28 * var(--u));
+}
+.inspector__name {
+  font-family: var(--font-display);
+  font-weight: 740;
+  font-size: calc(30 * var(--u));
+  line-height: 1.08;
+  text-wrap: balance;
+}
+.inspector__state {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(8 * var(--u));
+  margin-top: calc(14 * var(--u));
+}
+.inspector__when {
+  margin-top: calc(12 * var(--u));
+  font-size: var(--t-small);
+  color: var(--text-2);
+}
+.sactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(10 * var(--u));
+}
+.inspector .sactions > .btn--star {
+  flex: 1 1 100%;
+}
+.inspector .figs {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* ── Qué aguanta ── */
+.survive {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(calc(176 * var(--u)), 1fr));
+  gap: calc(8 * var(--u)) calc(16 * var(--u));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--t-small);
+}
+.survive li {
+  display: flex;
+  align-items: center;
+  gap: calc(9 * var(--u));
+}
+.survive svg {
+  flex: none;
+  width: calc(17 * var(--u));
+  height: calc(17 * var(--u));
+}
+.survive .is-yes {
+  color: var(--text);
+}
+.survive .is-yes svg {
+  color: var(--ok);
+}
+.survive .is-no {
+  color: var(--text-3);
+}
+.survive .is-no svg {
+  color: var(--bad);
+}
+
+/* ── Avisos de la sesión ── */
+.snotes {
+  display: flex;
+  flex-direction: column;
+  gap: calc(10 * var(--u));
+}
+.snotes__text {
+  font-size: var(--t-small);
+  line-height: 1.5;
+  color: var(--text-2);
+}
+.snotes__text--bad {
+  color: var(--bad);
+}
+.snote {
+  display: flex;
+  gap: calc(12 * var(--u));
+  padding: calc(14 * var(--u)) calc(16 * var(--u));
+  border-radius: var(--radius-sm);
+  font-size: var(--t-small);
+  line-height: 1.5;
+  color: var(--text);
+}
+.snote svg {
+  flex: none;
+  width: calc(18 * var(--u));
+  height: calc(18 * var(--u));
+  margin-top: 0.15em;
+}
+.snote--warn {
+  background: var(--warn-soft);
+}
+.snote--warn svg {
+  color: var(--warn);
+}
+.snote--bad {
+  background: var(--bad-soft);
+}
+.snote--bad svg {
+  color: var(--bad);
+}
+.snote__detail {
+  margin-top: calc(4 * var(--u));
+  color: var(--text-2);
+}
+
+/* ── Estados guardados ── */
+.states {
+  display: flex;
+  flex-direction: column;
+  gap: calc(14 * var(--u));
+}
+.states__empty,
+.states__hint {
+  font-size: var(--t-small);
+  line-height: 1.5;
+  color: var(--text-2);
+}
+.states__hint {
+  color: var(--text-3);
+}
+.states__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.states__auto {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: calc(10 * var(--u));
+}
+.state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(10 * var(--u)) calc(14 * var(--u));
+  padding: calc(12 * var(--u)) 0;
+  border-top: 1px solid var(--edge);
+}
+.state:last-child {
+  border-bottom: 1px solid var(--edge);
+}
+.state__icon {
+  flex: none;
+  width: calc(20 * var(--u));
+  height: calc(20 * var(--u));
+  color: var(--disk);
+}
+.state__text {
+  flex: 1 1 calc(190 * var(--u));
+  min-width: 0;
+}
+.state__name {
+  display: block;
+  font-size: var(--t-body);
+  font-weight: 620;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.state__meta {
+  display: block;
+  margin-top: calc(2 * var(--u));
+  font-size: var(--t-micro);
+  color: var(--text-2);
+}
+.state__actions {
+  display: flex;
+  gap: calc(4 * var(--u));
+}
+
+/* ── Prueba de hibernación ── */
+.s4 {
+  display: flex;
+  flex-direction: column;
+  gap: calc(16 * var(--u));
+}
+.s4__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: calc(20 * var(--u));
+}
+.s4__level {
+  font-size: var(--t-body);
+  font-weight: 640;
+}
+.s4__level--validated {
+  color: var(--ok);
+}
+.s4__level--failed {
+  color: var(--bad);
+}
+.s4__text {
+  margin-top: calc(4 * var(--u));
+  font-size: var(--t-small);
+  line-height: 1.5;
+  color: var(--text-2);
+}
+.s4__pips {
+  flex: none;
+  display: inline-flex;
+  gap: calc(5 * var(--u));
+  margin-top: calc(7 * var(--u));
+}
+.s4__pips > span {
+  width: calc(12 * var(--u));
+  height: calc(12 * var(--u));
+  border-radius: calc(3 * var(--u));
+  background: var(--fill-hover);
+}
+.s4__pips > .is-on {
+  background: var(--ok);
+}
+.cycles {
+  margin: calc(10 * var(--u)) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.cycle {
+  display: flex;
+  gap: calc(12 * var(--u));
+  padding: calc(12 * var(--u)) 0;
+  border-top: 1px solid var(--edge);
+  font-size: var(--t-small);
+}
+.cycle__mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: calc(26 * var(--u));
+  height: calc(26 * var(--u));
+  border-radius: calc(6 * var(--u));
+  background: var(--fill);
+  color: var(--text-2);
+}
+.cycle--passed .cycle__mark {
+  color: var(--ok);
+}
+.cycle--failed .cycle__mark {
+  color: var(--bad);
+}
+.cycle__title {
+  font-weight: 620;
+}
+.cycle__title time {
+  margin-left: calc(8 * var(--u));
+  font-weight: 400;
+  color: var(--text-3);
+}
+.cycle__fail {
+  color: var(--bad-text);
+}
+.cycle__facts {
+  color: var(--text-2);
+}
+.review {
+  display: flex;
+  flex-direction: column;
+  gap: calc(12 * var(--u));
+  padding: calc(18 * var(--u));
+  border-radius: var(--radius-sm);
+  background: var(--well);
+}
+.review__title {
+  font-size: var(--t-body);
+  font-weight: 640;
+}
+.review__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(16 * var(--u));
+  font-size: var(--t-small);
+}
+
+/* ── Cómo se conserva cada juego ── */
+.tiers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(calc(380 * var(--u)), 1fr));
+  gap: calc(32 * var(--u));
+}
+.tier {
+  display: flex;
+  flex-direction: column;
+  gap: calc(12 * var(--u));
+}
+.tier p {
+  max-width: 62ch;
+  font-size: var(--t-body);
+  color: var(--text-2);
+}
+.tier__title {
+  display: flex;
+  align-items: center;
+  gap: calc(12 * var(--u));
+  font-size: calc(18 * var(--u));
+  font-weight: 660;
+}
+.tier__title svg {
+  width: calc(22 * var(--u));
+  height: calc(22 * var(--u));
+  color: var(--mem);
+}
+.tier--disk .tier__title svg {
+  color: var(--disk);
+}
+
+@media (max-width: 1100px) {
+  .split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

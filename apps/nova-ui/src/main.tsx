@@ -8,6 +8,9 @@ import "./styles/base.css";
 import "./styles/components.css";
 import "./styles/app.css";
 import "./styles/views.css";
+import "./styles/shell.css";
+import "./styles/qrx.css";
+import "./styles/gpulab.css";
 import "./styles/focus.css";
 
 import { App } from "./App";

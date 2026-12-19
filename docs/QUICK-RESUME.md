@@ -137,8 +137,10 @@ drivers de kernel, ambos excluidos por las reglas de seguridad del proyecto.
    suspendidos y la sesión queda `Incompatible` con el motivo. Nunca se reintenta con
    `SuspendThread` sobre un juego real.
 5. **Recortar** el working set de cada proceso.
-6. **Medir de nuevo** y guardar la diferencia como *RAM residente liberada (medida)*.
+6. **Medir de nuevo** el juego: lo que bajó es la RAM *recortada*, todavía no libre.
 7. Estado → `Suspended`.
+8. Unos 3 s después, sin retrasar nada, medir la *RAM liberada*: lo recortado menos lo que crecieron
+   la memoria comprimida y la lista de páginas modificadas (`nova-engine/src/ram_check.rs`).
 
 ### 4.2 Flujo de restauración
 
@@ -180,7 +182,7 @@ una estimación.
 | RAM total / disponible | `GlobalMemoryStatusEx` |
 | Carga comprometida y límite | `GetPerformanceInfo` |
 | RAM residente por proceso (working set) y memoria privada | `GetProcessMemoryInfo` (`PROCESS_MEMORY_COUNTERS_EX`) |
-| RAM residente liberada | Diferencia de working set antes/después del recorte (medida). Se rotula "RAM residente", nunca "memoria liberada" a secas |
+| RAM liberada | Working set privado recortado menos el crecimiento de `\Memory\Modified Page List Bytes` y del proceso *Memory Compression*, medido de 3 a 12 s después. Windows comprime lo recortado dentro de la propia RAM: con 3 GB de datos de prueba quedó libre algo menos de la mitad |
 | Memoria comprometida del juego | `PrivateUsage`; **no cambia** al suspender y se muestra junto a la anterior para que quede claro |
 | VRAM por proceso | Contadores de rendimiento "GPU Process Memory" (PDH) — a validar en la PoC |
 | VRAM total usada | DXGI `QueryVideoMemoryInfo` del adaptador / PDH |

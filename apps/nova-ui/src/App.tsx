@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { WifiOff } from "lucide-react";
 
-import { Dome } from "./components/Dome";
+import { Backdrop } from "./components/Backdrop";
 import { SECTIONS, TopBar } from "./components/TopBar";
 import { GameTransition } from "./components/GameTransition";
 import { Toasts } from "./components/Toasts";
@@ -174,13 +174,23 @@ export function App() {
     };
   }, [route.name, navigate]);
 
-  const domeMode = route.name === "home" || route.name === "game" ? "hero" : route.name === "library" || route.name === "quick-resume" ? "soft" : "off";
+  // Al bajar, el contenido pasa por encima del arte: el fondo se atenúa para que el texto se lea.
+  const dimBackdrop = (e: React.UIEvent<HTMLElement>) => {
+    const el = e.currentTarget;
+    el.parentElement?.toggleAttribute("data-scrolled", el.scrollTop > el.clientHeight * 0.22);
+  };
+  useEffect(() => {
+    const el = mainRef.current;
+    el?.parentElement?.toggleAttribute("data-scrolled", el.scrollTop > el.clientHeight * 0.22);
+  }, [route]);
+
+  const backdropMode = route.name === "home" ? "home" : route.name === "game" ? "detail" : route.name === "settings" ? "off" : "soft";
 
   return (
     <div className={`app${transition.state.phase === "returning" ? " app--returning" : ""}`} data-route={route.name}>
-      <Dome game={domeMode === "off" ? null : ambient} mode={domeMode} />
+      <Backdrop game={ambient} mode={backdropMode} />
       <TopBar />
-      <main className="main" ref={mainRef} key={routeKey(route)}>
+      <main className="main" ref={mainRef} key={routeKey(route)} onScroll={dimBackdrop}>
         {loaded && !agentConnected && (
           <div className="banner" role="alert">
             <WifiOff size={18} className="banner__icon" />
@@ -227,7 +237,7 @@ export function App() {
                 onClick={() => {
                   const c = confirm;
                   setConfirm(null);
-                  c.run();
+                  c.run().catch((e) => notify(e instanceof Error ? e.message : String(e), "error"));
                 }}
               >
                 {confirm.accept}
@@ -235,7 +245,7 @@ export function App() {
             </>
           }
         >
-          <p className="prose">{confirm.body}</p>
+          <p className="prose prose--lines">{confirm.body}</p>
         </Modal>
       )}
       <Toasts />

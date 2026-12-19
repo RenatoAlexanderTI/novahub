@@ -6,6 +6,8 @@
 //!   nova-qr-lab agent [atajo]            # NOVA Agent en ejecución: atajo (y cambiarlo), memoria
 //!   nova-qr-lab qre <retroarch> <core> <rom>   # guardado/carga con RetroArch
 //!   nova-qr-lab qre-pcsx2 <pcsx2-qt.exe> <iso>  # guardado/carga con PCSX2 por PINE (BIOS y PINE del usuario)
+//!   nova-qr-lab ram                      # la RAM liberada que muestra NOVA frente a la que gana el equipo
+//!   nova-qr-lab gpu-lab [estado.json]    # motor del agente + nova-gpu-lab reales, con datos temporales
 //!   nova-qr-lab focus                    # recuperación de la ventana y del primer plano (Windows)
 //!   nova-qr-lab overlay                  # «Activación controlada»: minimizar antes de la capa y volver (Windows)
 //!   nova-qr-lab suspend-diag <exe> [--repeat N] [--gap S] [--observe MS]
@@ -16,7 +18,9 @@
 //! Escribe un informe legible y termina con código 0 solo si todas las pruebas pasan.
 
 mod engine_check;
+mod gpu_lab_check;
 mod power;
+mod ram_check;
 mod suspend_diag;
 
 use std::path::Path;
@@ -718,6 +722,14 @@ fn main() {
             } else {
                 rt.block_on(engine_check::agent(&mut r, args.get(2).map(String::as_str)));
             }
+        }
+        Some("ram") => {
+            let rt = tokio::runtime::Runtime::new().expect("tokio");
+            rt.block_on(ram_check::check(&mut r));
+        }
+        Some("gpu-lab") => {
+            let rt = tokio::runtime::Runtime::new().expect("tokio");
+            rt.block_on(gpu_lab_check::check(&mut r, args.get(2).map(String::as_str)));
         }
         Some("qre") if args.len() >= 5 => qre(&mut r, &args[2], &args[3], &args[4]),
         Some("qre-pcsx2") if args.len() >= 4 => qre_pcsx2(&mut r, &args[2], &args[3]),

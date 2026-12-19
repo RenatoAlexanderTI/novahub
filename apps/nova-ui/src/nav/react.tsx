@@ -13,7 +13,7 @@ import { pushScope, type Axis } from "./engine";
  * Tipos de elemento navegable. Cada tipo tiene un único tratamiento de foco en `styles/focus.css`
  * (forma del anillo, elevación, escala) y un único sonido.
  *
- * - `card`: portada o tarjeta de juego (el anillo rodea el arte, con el destello de NOVA).
+ * - `card`: portada o tarjeta de juego (el anillo rodea el arte).
  * - `button`: botón con texto o icono.
  * - `tab`: pestaña de sección.
  * - `item`: entrada de una lista (categorías, índice de Ajustes, opciones de un menú).

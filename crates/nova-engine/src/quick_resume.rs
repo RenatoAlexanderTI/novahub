@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use nova_core::library::{CompatLevel, Game, GameId, InstallState};
+use nova_core::qrx::{self, QrxFault};
 use nova_core::sessions::{
     Checkpoint, FailureKind, HiddenWindow, Lifecycle, Measurement, ResumeStage, Session, SessionId, SessionProc, SessionState, SessionTier,
 };
@@ -87,8 +88,6 @@ pub const SETTING_MAX_NATIVE: &str = "qr.max_native_suspended";
 pub const SETTING_DEEP: &str = "qr.deep";
 /// Perfil de recursos (`BALANCED`, `PERFORMANCE`, `CAPACITY`). Ver `admission::ResourceProfile`.
 pub const SETTING_PROFILE: &str = "qr.resource_profile";
-/// Tiempo máximo para comprobar que un juego reanudado vuelve a estar operativo.
-const OPERATIONAL_TIMEOUT: Duration = Duration::from_secs(6);
 fn setting_peak(game: &GameId) -> String {
     format!("qr.peak_commit.{game}")
 }
@@ -125,6 +124,8 @@ pub struct SessionView {
     /// WINDOW_DISCOVERY, WINDOW_RESTORING, FOCUS_REQUESTED, FOREGROUND_CONFIRMED,
     /// BACKGROUND_ACTIVE, NO_WINDOW o RESUME_FAILED.
     pub resume_stage: Option<ResumeStage>,
+    /// Mecanismo, persistencia, continuidad y validación (ver `qrx`).
+    pub qrx: crate::qrx::QrxView,
 }
 
 /// Recursos que el juego retiene en este momento, medidos.
@@ -148,7 +149,7 @@ pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + '
     tokio::task::spawn_blocking(f).await.map_err(|e| ApiError::new("INTERNAL", e.to_string()))
 }
 
-fn mib(b: u64) -> String {
+pub(crate) fn mib(b: u64) -> String {
     format!("{:.0} MB", b as f64 / 1_048_576.0)
 }
 
@@ -374,7 +375,7 @@ pub(crate) fn proc_ids(s: &Session) -> Vec<ProcId> {
 }
 
 /// Proceso principal del juego: el último del árbol (orden hojas → raíz).
-fn main_proc(s: &Session) -> Option<ProcId> {
+pub(crate) fn main_proc(s: &Session) -> Option<ProcId> {
     s.processes.last().map(|p| ProcId { pid: p.pid, start: p.start })
 }
 
@@ -539,13 +540,14 @@ fn saved_state_of(s: &Session) -> Option<SavedState> {
 }
 
 /// Copia verificada del estado en el almacén de checkpoints (QR-P).
-fn commit_checkpoint(
+pub(crate) fn commit_checkpoint(
     store: &nova_restore::checkpoint::CheckpointStore,
     saved: &SavedState,
     session_id: String,
     game_id: Option<String>,
     game_name: String,
     adapter: &str,
+    environment: Option<nova_restore::environment::EnvironmentFingerprint>,
 ) -> Result<(), String> {
     use nova_restore::checkpoint::{has_room_for, CheckpointManifest, MANIFEST_VERSION};
     let src = std::path::Path::new(&saved.path);
@@ -568,6 +570,7 @@ fn commit_checkpoint(
         sha256: saved.sha256.clone(),
         saved_at: saved.saved_at,
         nova_version: crate::VERSION.to_string(),
+        environment,
     };
     store.commit(src, &m).map(|_| ()).map_err(|e| e.to_string())
 }
@@ -754,37 +757,7 @@ impl Engine {
         }
     }
 
-    /// Comprueba en segundo plano si la GPU vuelve a recibir trabajo del juego y lo anota en el
-    /// historial. No retrasa la vuelta al juego.
-    fn probe_render_later(self: &Arc<Self>, s: &Session, pids: Vec<u32>, t0: Instant) {
-        let me = Arc::clone(self);
-        let id = s.id.clone();
-        tokio::spawn(async move {
-            let r = blocking(move || {
-                let deadline = Instant::now() + OPERATIONAL_TIMEOUT;
-                loop {
-                    match nova_memory::gpu::engine_3d_utilization(&pids, 200) {
-                        Some(u) if u > 0.0 => return Some(Some(t0.elapsed().as_millis() as u64)),
-                        Some(_) if Instant::now() < deadline => continue,
-                        Some(_) => return Some(None),
-                        None => return None,
-                    }
-                }
-            })
-            .await;
-            let note = match r {
-                Ok(Some(Some(ms))) => format!("Renderizado de nuevo a los {ms} ms de pulsar Reanudar."),
-                Ok(Some(None)) => format!(
-                    "No se detectó renderizado en {} s (puede estar en pausa o en un menú estático).",
-                    OPERATIONAL_TIMEOUT.as_secs()
-                ),
-                _ => return,
-            };
-            let _ = me.with_db(|db| db.sessions().event(&id, None, None, Some(&note), now()));
-        });
-    }
-
-    fn session_dir(&self, id: &SessionId) -> PathBuf {
+    pub(crate) fn session_dir(&self, id: &SessionId) -> PathBuf {
         self.dirs.root.join("sessions").join(id.as_str())
     }
 
@@ -903,6 +876,9 @@ impl Engine {
         if prev.map(|p| p.is_live()) != Some(s.state.is_live()) || prev != Some(s.state) {
             self.emit(Event::LibraryChanged);
         }
+        if prev != Some(s.state) {
+            self.save_inventory("STATE_CHANGE");
+        }
         Ok(())
     }
 
@@ -918,6 +894,11 @@ impl Engine {
         s.state = to;
         if to != SessionState::Failed {
             s.failure = None;
+        }
+        // Un aviso describe el estado que se deja atrás (quien vuelva a RUNNING tras un fallo de
+        // suspensión lo pone justo antes).
+        if to != SessionState::Running {
+            s.fault = None;
         }
         if to == SessionState::Ended {
             s.ended_at = Some(now());
@@ -1018,7 +999,7 @@ impl Engine {
                 let alive = main_alive(platform.as_ref(), &s);
                 if !alive {
                     (false, Some("El proceso del juego ya no existe.".to_string()))
-                } else if !installed {
+                } else if !installed && s.fault != Some(QrxFault::RecoveryRequired) {
                     (false, Some("El juego ya no está instalado: reanudarlo podría fallar. Se recomienda cerrarlo.".into()))
                 } else {
                     (true, None)
@@ -1049,6 +1030,9 @@ impl Engine {
                 actions.push("focus");
                 if s.tier != SessionTier::Qr0 {
                     actions.push("suspend");
+                }
+                if s.tier == SessionTier::QrE {
+                    actions.push("save_state");
                 }
                 actions.push("close");
                 if close_timed_out {
@@ -1097,6 +1081,7 @@ impl Engine {
             l => l,
         };
         SessionView {
+            qrx: self.qrx_view(&s),
             lifecycle,
             resume_stage: s.resume_stage(),
             recoverable,
@@ -1188,41 +1173,28 @@ impl Engine {
     // ------------------------------------------------------------ planificación
 
     /// Nivel de Quick Resume para un lanzamiento nuevo. Devuelve también el perfil de emulador.
-    fn plan_tier(&self, g: &Game) -> (SessionTier, Option<EmuProfile>, Option<String>) {
-        if let Some(c) = &g.compat {
-            if c.level == CompatLevel::Blocked {
-                let why = c.reasons.join(", ");
-                return (
-                    SessionTier::Qr0,
-                    None,
-                    Some(format!("No compatible con Quick Resume ({why}). Se abre de forma normal y nunca se suspende.")),
-                );
-            }
+    pub(crate) fn plan_tier(&self, g: &Game) -> (SessionTier, Option<EmuProfile>, Option<String>) {
+        let blocked = self.suspend_block(g);
+        let found = if blocked.is_none() { emulators::detect(&g.launch) } else { None };
+        let input = qrx::StrategyInput { blocked, emulator: found.as_ref().map(|(a, p)| (a.label().to_string(), a.readiness(p))) };
+        let st = qrx::select_strategy(&input);
+        let profile = found.map(|(_, p)| p).filter(|_| st.tier == SessionTier::QrE);
+        (st.tier, profile, st.note)
+    }
+
+    /// Motivo por el que este juego no se suspende, si lo hay.
+    fn suspend_block(&self, g: &Game) -> Option<String> {
+        if let Some(c) = g.compat.as_ref().filter(|c| c.level == CompatLevel::Blocked) {
+            let why = c.reasons.join(", ");
+            return Some(format!("No compatible con Quick Resume ({why}). Se abre de forma normal y nunca se suspende."));
         }
         if let Ok(Some(reason)) = self.with_db(|db| db.settings().get(&setting_blocked(&g.id))) {
             if !reason.starts_with(LEGACY_VERIFY_BLOCK) {
-                return (SessionTier::Qr0, None, Some(reason));
+                return Some(reason);
             }
         }
         let a = qr_compat::assess(&self.compat_history(&g.id));
-        if a.blocks {
-            return (
-                SessionTier::Qr0,
-                None,
-                Some(format!("{}: {} Se abre de forma normal; pulsa «Volver a evaluar» para intentarlo de nuevo.", a.label, a.reason)),
-            );
-        }
-        if let Some((adapter, profile)) = emulators::detect(&g.launch) {
-            return match adapter.readiness(&profile) {
-                Ok(()) => (SessionTier::QrE, Some(profile), None),
-                Err(why) => (
-                    SessionTier::Qr1,
-                    None,
-                    Some(format!("{} no está listo para guardar estados ({why}). Se usará la suspensión en memoria.", adapter.label())),
-                ),
-            };
-        }
-        (SessionTier::Qr1, None, None)
+        a.blocks.then(|| format!("{}: {} Se abre de forma normal; pulsa «Volver a evaluar» para intentarlo de nuevo.", a.label, a.reason))
     }
 
     // ------------------------------------------------------------ lanzar
@@ -1616,8 +1588,11 @@ impl Engine {
         let ids = tree::ids(&tree);
         let pids: Vec<u32> = tree.iter().map(|t| t.pid).collect();
         let mode = self.window_mode(s.game_id.as_ref());
+        let others = self.others_suspended(&s.id);
         let result = blocking(move || {
             let t0 = Instant::now();
+            // Antes de minimizar: Windows ya recorta algo al hacerlo.
+            let ram_before = if deep { nova_memory::retained_ram() } else { None };
             let p = ctl.platform();
             // RAM residente ANTES de minimizar: Windows recorta parte del working set al minimizar
             // una ventana, así que medir después ocultaría parte de la reducción real.
@@ -1645,7 +1620,9 @@ impl Engine {
             }
             // Se ocultan ANTES de congelar: un juego congelado ya no puede procesar «ocultar».
             let (hidden, not_hidden) = hide_windows(p.as_ref(), plan);
-            let r = ctl.suspend_tree(&ids, deep).map(|rc| (rc, gpu, ws_pre, pws_pre, devices, main_hwnd, t0.elapsed().as_millis() as u64));
+            let r = ctl
+                .suspend_tree(&ids, deep)
+                .map(|rc| (rc, ram_before, gpu, ws_pre, pws_pre, devices, main_hwnd, t0.elapsed().as_millis() as u64));
             if r.is_err() {
                 // La suspensión falló: el juego sigue en marcha y sus ventanas vuelven a verse.
                 let rep = unhide_windows(p.as_ref(), &hidden, &pids, Duration::ZERO);
@@ -1664,7 +1641,7 @@ impl Engine {
         let (result, failure) = result;
 
         match result {
-            Ok(((rc, gpu, ws_pre, pws_pre, devices, main_hwnd, ms), hidden, not_hidden)) => {
+            Ok(((rc, ram_before, gpu, ws_pre, pws_pre, devices, main_hwnd, ms), hidden, not_hidden)) => {
                 s.main_hwnd = main_hwnd;
                 tracing::info!(
                     session = %s.id,
@@ -1683,7 +1660,7 @@ impl Engine {
                 s.hidden_windows = hidden;
                 s.window_stage = None;
                 let ws_before = ws_pre.unwrap_or(rc.working_set_before).max(rc.working_set_before);
-                let freed = rc.working_set_after.map(|after| ws_before.saturating_sub(after));
+                let trimmed = rc.working_set_after.map(|after| ws_before.saturating_sub(after));
                 let pws_before = match (pws_pre, rc.private_ws_before) {
                     (Some(a), Some(b)) => Some(a.max(b)),
                     (a, b) => a.or(b),
@@ -1751,7 +1728,8 @@ impl Engine {
                 }
                 s.captured_at = Some(now());
                 s.working_set_bytes = Some(ws_before);
-                s.resident_ram_freed_bytes = freed;
+                // Lo recortado no está libre todavía: la cifra llega unos segundos después.
+                s.resident_ram_freed_bytes = None;
                 s.committed_bytes = Some(rc.committed);
                 s.suspend_ms = Some(ms);
                 s.deep = deep;
@@ -1777,7 +1755,7 @@ impl Engine {
                     private_ws: pws_before,
                     private_ws_after: rc.private_ws_after,
                 });
-                let freed_txt = match freed {
+                let trimmed_txt = match trimmed {
                     Some(f) => mib(f),
                     None if deep => "no medida".into(),
                     None => "no se recortó (suspensión ligera)".into(),
@@ -1793,7 +1771,7 @@ impl Engine {
                     format!(" Windows rechazó el recorte en {} proceso(s).", rc.trim_failed.len())
                 };
                 let note = format!(
-                    "Suspendido en {ms} ms: {} proceso(s). RAM residente {} → liberada {freed_txt}.{private_txt}{trim_txt} Comprometida (sin cambios): {}. VRAM dedicada (retenida): {}. GPU compartida: {}.{}",
+                    "Suspendido en {ms} ms: {} proceso(s). RAM residente {} → recortada del juego {trimmed_txt}.{private_txt}{trim_txt} Comprometida (sin cambios): {}. VRAM dedicada (retenida): {}. GPU compartida: {}.{}",
                     rc.suspended.len(),
                     mib(ws_before),
                     mib(rc.committed),
@@ -1818,6 +1796,7 @@ impl Engine {
                     s.detail = Some(n.clone());
                 }
                 self.set_state(&mut s, SessionState::Suspended, Some(&note))?;
+                self.measure_ram_freed(&s, ram_before, others);
                 if let Ok(mut a) = self.active.lock() {
                     if a.as_ref() == Some(&s.id) {
                         *a = None;
@@ -1911,6 +1890,7 @@ impl Engine {
                     )
                 };
                 s.detail = Some(detail.clone());
+                s.fault = Some(QrxFault::SuspendFailed);
                 self.set_state(&mut s, SessionState::Running, Some(&detail))?;
                 Err(ApiError::new("SUSPEND_FAILED", detail).with_data(json!({
                     "status": assessment.as_ref().map(|a| a.status),
@@ -2127,7 +2107,7 @@ impl Engine {
                     *a = Some(s.id.clone());
                 }
                 // El renderizado se comprueba después, sin retrasar la vuelta al juego.
-                self.probe_render_later(&s, report.resumed.iter().map(|i| i.pid).collect(), t0);
+                self.validate_resume_later(&s, report.resumed.iter().map(|i| i.pid).collect(), t0, &w);
                 let id = s.id.clone();
                 let activation = activation_of(&s, &w);
                 let mut v = to_json(self.view_of(s, Some(&id)))?;
@@ -2135,6 +2115,7 @@ impl Engine {
                 Ok(v)
             }
             Err(ResumeError::AllGone) => {
+                self.s4_resume_failed(&s, "El proceso ya no existía al reanudar.");
                 self.fail(
                     &mut s,
                     FailureKind::Lost,
@@ -2158,6 +2139,7 @@ impl Engine {
                     }
                     self.record_attempt(g, a);
                 }
+                self.s4_resume_failed(&s, &msg);
                 self.fail(&mut s, FailureKind::RestoreFailed, msg.clone())?;
                 Err(ApiError::new("RESUME_FAILED", msg))
             }
@@ -2166,7 +2148,7 @@ impl Engine {
 
     // ------------------------------------------------------------ QR-E
 
-    fn emu_of(&self, s: &Session) -> Result<(Box<dyn emulators::EmulatorAdapter>, EmuProfile), ApiError> {
+    pub(crate) fn emu_of(&self, s: &Session) -> Result<(Box<dyn emulators::EmulatorAdapter>, EmuProfile), ApiError> {
         let p: EmuProfile = s
             .emu_json
             .as_deref()
@@ -2193,7 +2175,8 @@ impl Engine {
             emulators::verify_state(&saved)?;
             // QR-P: copia verificada y manifiesto en el almacén de checkpoints. Si falla (p. ej.
             // sin espacio), el estado del emulador sigue siendo válido: se avisa, no se pierde.
-            let durable = commit_checkpoint(&store, &saved, sid, gid, gname, adapter_id);
+            let env = crate::qrx::capture_environment(&profile);
+            let durable = commit_checkpoint(&store, &saved, sid, gid, gname, adapter_id, env);
             if let Ok(emulators::QuitRequest::CloseWindow) = adapter.request_quit(&profile) {
                 // Sin orden de salida en su canal (PCSX2): cierre ordenado de sus ventanas, solo a
                 // los procesos que siguen siendo los de la sesión (identidad comprobada).
@@ -2243,18 +2226,20 @@ impl Engine {
             }
             Err(msg) => {
                 s.detail = Some(format!("No se pudo guardar el estado: {msg}"));
+                s.fault = Some(QrxFault::SuspendFailed);
                 self.set_state(&mut s, SessionState::Running, None)?;
                 Err(ApiError::new("QRE_SAVE_FAILED", format!("No se pudo guardar el estado: {msg}")))
             }
         }
     }
 
-    async fn restore_qre_locked(self: &Arc<Self>, mut s: Session) -> ApiResult {
+    pub(crate) async fn restore_qre_locked(self: &Arc<Self>, mut s: Session) -> ApiResult {
         let retry = s.state == SessionState::Failed && s.failure == Some(FailureKind::RestoreFailed);
         if !(s.state == SessionState::Saved || retry) {
             return Err(ApiError::new("INVALID_STATE", format!("{} no tiene un estado guardado.", s.game_name)));
         }
         let saved = saved_state_of(&s).ok_or_else(|| ApiError::new("INVALID_STATE", "La sesión no tiene estado guardado."))?;
+        self.check_environment(&s).await?;
         let check = saved.clone();
         let store = self.checkpoint_store(&s.id);
         let verified = blocking(move || {
@@ -2345,10 +2330,12 @@ impl Engine {
         let mut previous = Value::Null;
         // Sesión que este cambio suspendió: si el destino no llega a abrirse, se reanuda (R1).
         let mut suspended_here: Option<SessionId> = None;
-        let freeing = self
-            .with_db(|db| db.sessions().live_for_game(&target))?
-            .filter(|t| t.tier == SessionTier::Qr1 && t.state == SessionState::Suspended)
-            .map(|t| t.id);
+        let waiting = self.with_db(|db| db.sessions().live_for_game(&target))?;
+        if let Some(t) = waiting.as_ref().filter(|t| t.state == SessionState::Saved) {
+            // Antes de suspender nada: si el estado del destino no encaja, no se toca el juego actual.
+            self.check_environment(t).await?;
+        }
+        let freeing = waiting.filter(|t| t.tier == SessionTier::Qr1 && t.state == SessionState::Suspended).map(|t| t.id);
         if let Some(cur) = self.active_running()? {
             if cur.game_id.as_ref() != Some(&target) {
                 // El motivo exacto (anticheat, fallo temporal, permisos…) ya está en el mensaje o en el
@@ -2650,6 +2637,7 @@ impl Engine {
     /// operaciones interrumpidas.
     pub fn reconcile_sessions(&self) {
         self.migrate_legacy_blocks();
+        self.recover_from_inventory();
         let boot = self.platform.boot_time();
         let live = match self.with_db(|db| db.sessions().list_live()) {
             Ok(l) => l,
@@ -2738,6 +2726,7 @@ impl Engine {
             }
         }
         self.refresh_live_count();
+        self.save_inventory("AGENT_STARTED");
     }
 
     /// Una pasada del vigilante: procesos terminados, archivos de estado y juego en primer plano.
@@ -2855,6 +2844,7 @@ impl Engine {
                 self.pressure_alert.store(false, Ordering::SeqCst);
             }
         }
+        self.autosave_tick(&live);
         for (mut s, (_, tree, any_alive)) in live.into_iter().zip(trees) {
             let r = match s.state {
                 SessionState::Running if tree.is_empty() => {
@@ -2862,6 +2852,7 @@ impl Engine {
                     self.set_state(&mut s, SessionState::Ended, None)
                 }
                 SessionState::Running => {
+                    self.clear_fault_if_healthy(&mut s);
                     let mut now_pids: Vec<u32> = tree.iter().map(|t| t.pid).collect();
                     let mut old = s.pids();
                     now_pids.sort_unstable();

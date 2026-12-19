@@ -11,6 +11,7 @@ nova-database.workspace = true
 nova-providers.workspace = true
 nova-launcher.workspace = true
 nova-memory.workspace = true
+nova-gpulab.workspace = true
 nova-restore.workspace = true
 nova-storage.workspace = true
 serde.workspace = true

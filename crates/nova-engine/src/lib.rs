@@ -69,6 +69,8 @@ pub struct Engine {
     controller: Arc<ProcessController>,
     /// Serializa las operaciones que tocan procesos.
     qr_op: tokio::sync::Mutex<()>,
+    /// Última medición de RAM liberada: una suspensión nueva termina la anterior.
+    ram_turn: std::sync::atomic::AtomicU64,
     /// Última sesión que tuvo el primer plano.
     active: Mutex<Option<SessionId>>,
     live_sessions: AtomicUsize,
@@ -84,6 +86,10 @@ pub struct Engine {
     /// buena una reanudación externa si se ve en dos pasadas seguidas (una lectura suelta de los
     /// hilos puede pillar uno ejecutando una APC del sistema).
     thaw_seen: Mutex<std::collections::HashSet<SessionId>>,
+    /// Continuidad, validación y estados guardados. Ver `qrx`.
+    qrx: qrx::QrxTrack,
+    /// Laboratorio de VRAM (experimental, desactivado de fábrica). Ver `gpu_lab`.
+    gpu_lab: gpu_lab::GpuLabTrack,
     /// Fase de energía y diario de continuidad (QR-S). Ver `recovery`.
     power: Mutex<recovery::PowerTrack>,
     hotkey: Mutex<Option<Arc<dyn switcher::HotkeyService>>>,
@@ -141,6 +147,7 @@ impl Engine {
             controller: Arc::new(ProcessController::new(Arc::clone(&platform))),
             platform,
             qr_op: tokio::sync::Mutex::new(()),
+            ram_turn: Default::default(),
             active: Mutex::new(None),
             live_sessions: AtomicUsize::new(0),
             pressure_alert: std::sync::atomic::AtomicBool::new(false),
@@ -148,6 +155,8 @@ impl Engine {
             cancel_wait: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             close_timeouts: Mutex::new(std::collections::HashSet::new()),
             thaw_seen: Mutex::new(std::collections::HashSet::new()),
+            qrx: qrx::QrxTrack::default(),
+            gpu_lab: gpu_lab::GpuLabTrack::default(),
             power: Mutex::new(recovery::PowerTrack::default()),
             hotkey: Mutex::new(None),
             pad: Mutex::new(None),
@@ -453,6 +462,18 @@ impl Engine {
             Request::StartupConfig => self.startup_get().await,
             Request::StartupSet { mode } => self.startup_set(&mode).await,
             Request::SystemHibernate { confirm } => self.hibernate_system(confirm).await,
+            Request::QrxGame { game_id } => self.qrx_game(GameId(game_id)).await,
+            Request::S4Confirm { cycle_id, image, audio, input, note } => self.s4_confirm(cycle_id, image, audio, input, note),
+            Request::SessionAcceptEnvironment { id } => self.accept_environment(&SessionId(id)),
+            Request::StateSave { session_id, name } => self.state_save(SessionId(session_id), &name).await,
+            Request::StateRestore { id, accept_environment } => self.state_restore(&id, accept_environment).await,
+            Request::StateRename { id, name } => self.state_rename(&id, &name),
+            Request::StateDelete { id, confirm } => self.state_delete(&id, confirm).await,
+            Request::QreSetAutosave { minutes } => self.set_autosave(minutes),
+            Request::GpuLabState => self.gpu_lab_state().await,
+            Request::GpuLabSetPolicy { mode, real_games } => self.gpu_lab_set_policy(&mode, real_games),
+            Request::GpuLabRun { mode, session_id, full_vram, confirm } => self.gpu_lab_run(&mode, session_id, full_vram, confirm).await,
+            Request::GpuLabCancel => self.gpu_lab_cancel(),
             Request::ArtworkPath { id, kind } => {
                 let p = self.with_db(|db| db.library().artwork_path(&GameId(id), kind))?;
                 Ok(json!(p.filter(|p| Path::new(p).is_file())))
@@ -568,9 +589,12 @@ fn to_patch(p: GamePatchDto) -> GamePatch {
     }
 }
 
+pub mod gpu_lab;
 mod library;
 mod qr_compat;
+pub mod qrx;
 mod quick_resume;
+mod ram_check;
 pub mod recovery;
 pub mod secrets;
 mod switcher;
@@ -579,6 +603,8 @@ pub mod window_mode;
 pub use quick_resume::{hide_windows, plan_hide, recover_window, unhide_windows, SessionView, UnhideReport, WindowOutcome, BACKGROUND_MSG};
 pub use switcher::{HotkeyService, HotkeyStatus, PadComboService, PadStatus, SETTING_HOTKEY, SETTING_PAD_COMBO};
 
+#[cfg(test)]
+mod gpu_lab_tests;
 #[cfg(test)]
 mod library_tests;
 #[cfg(all(test, unix))]

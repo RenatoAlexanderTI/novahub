@@ -12,6 +12,7 @@ import { NavZone, focusable } from "../nav";
 import { SourceBadge } from "../components/SourceBadge";
 import { LibraryAccounts } from "../components/LibraryAccounts";
 import { HibernateButton } from "../components/HibernateButton";
+import { GpuLab } from "../components/GpuLab";
 import { bytes, relative } from "../lib/format";
 import { HOME_MODULES, setPrefs, setSoundPrefs, usePrefs, type Accent, type Density, type Motion } from "../lib/prefs";
 import { play, preview, type SoundName } from "../lib/sound";
@@ -20,7 +21,7 @@ import { NovaError, request, useFullscreen, windowControls } from "../lib/transp
 import type { Game, HotkeyStatus, PowerState, ResourceProfile, StartupMode } from "../lib/types";
 import { useStore } from "../state/store";
 
-type SectionId = "general" | "appearance" | "controllers" | "audio" | "quick-resume" | "power" | "memory" | "library" | "integrations" | "performance" | "about";
+type SectionId = "general" | "appearance" | "controllers" | "audio" | "quick-resume" | "power" | "memory" | "library" | "integrations" | "performance" | "gpu-lab" | "about";
 
 const SECTIONS: { id: SectionId; label: string }[] = [
   { id: "general", label: "General" },
@@ -33,6 +34,7 @@ const SECTIONS: { id: SectionId; label: string }[] = [
   { id: "library", label: "Biblioteca y cuentas" },
   { id: "integrations", label: "Integraciones" },
   { id: "performance", label: "Rendimiento" },
+  { id: "gpu-lab", label: "Laboratorio de VRAM" },
   { id: "about", label: "Acerca de NOVA" },
 ];
 
@@ -81,6 +83,7 @@ export function SettingsView({ section }: { section?: string }) {
         {active === "library" && <LibraryAccounts />}
         {active === "integrations" && <Integrations />}
         {active === "performance" && <Performance />}
+        {active === "gpu-lab" && <GpuLab />}
         {active === "about" && <About />}
       </NavZone>
     </div>
@@ -254,10 +257,11 @@ function FullscreenRows() {
 // ---------------------------------------------------------------- Apariencia
 
 const ACCENTS: { v: Accent; label: string; color: string }[] = [
-  { v: "nova", label: "Nova", color: "#ff5a7e" },
+  { v: "nova", label: "Aurora", color: "#74dd95" },
+  { v: "rose", label: "Rosa", color: "#ff8fab" },
   { v: "starlight", label: "Luz azul", color: "#9cc8ff" },
-  { v: "oiii", label: "Nebulosa", color: "#4fe0c3" },
-  { v: "sodium", label: "Sodio", color: "#ffb547" },
+  { v: "oiii", label: "Turquesa", color: "#4fe0d3" },
+  { v: "sodium", label: "Ámbar", color: "#ffc163" },
 ];
 
 function Appearance() {
@@ -267,7 +271,7 @@ function Appearance() {
       <Row title="Tema" hint="NOVA está pensada para salas a oscuras y pantallas grandes: solo tiene tema oscuro.">
         <span className="muted">Oscuro</span>
       </Row>
-      <Row title="Color de acento" hint="Se usa en la estrella del foco, en los estados activos y en las barras de progreso.">
+      <Row title="Color de acento" hint="Se usa en la marca, en los interruptores y en las barras de progreso. El foco siempre es blanco.">
         <NavZone id="seg:accent" axis="x" className="seg" role="radiogroup" aria-label="Color de acento">
           {ACCENTS.map((a) => (
             <button
@@ -301,7 +305,7 @@ function Appearance() {
       </Row>
       <SettingsGroup title="Inicio">
         {HOME_MODULES.map((m) => (
-          <Row key={m.id} title={m.label} hint={m.id === "quick-resume" ? "Las sesiones en pausa, primero." : m.id === "jump-back-in" ? "Los últimos juegos que abriste." : m.id === "favorites" ? "Aparece cuando marcas juegos como favoritos." : "Biblioteca, Quick Resume, sistema y ajustes."}>
+          <Row key={m.id} title={m.label} hint={m.id === "quick-resume" ? "Cada sesión con su estado y lo que retiene." : m.id === "jump-back-in" ? "La fila principal: sesiones abiertas y últimos juegos." : m.id === "favorites" ? "Aparece cuando marcas juegos como favoritos." : "Memoria, Quick Resume, biblioteca y ajustes."}>
             <Toggle label={`Mostrar ${m.label} en Inicio`} on={prefs.home[m.id]} onChange={(v) => setPrefs({ home: { ...prefs.home, [m.id]: v } })} focusKey={`home:${m.id}`} />
           </Row>
         ))}
@@ -443,8 +447,8 @@ function Controllers() {
           <p className="padcard__title">{pads > 0 ? (pads === 1 ? "Mando conectado" : `${pads} mandos conectados`) : "Ningún mando conectado"}</p>
           <p className="padcard__meta">
             <span className={`padcard__dot${pads > 0 ? " is-on" : ""}`} aria-hidden />
-            {pads > 0 ? "XInput · Xbox o compatible" : "Conecta un mando XInput por USB o Bluetooth"}
-            {cfg && <> · Combinación {cfg.combo.enabled ? (cfg.status.active ? "activa" : "no activa") : "desactivada"}</>}
+            {pads > 0 ? "XInput, Xbox o compatible" : "Conecta un mando XInput por USB o Bluetooth"}
+            {cfg && <>. Combinación {cfg.combo.enabled ? (cfg.status.active ? "activa" : "no activa") : "desactivada"}</>}
           </p>
         </div>
         {cfg && (
@@ -519,7 +523,7 @@ function Controllers() {
               [["↕", "↔"], "Moverse (cruceta o stick izquierdo)"],
               [["A"], "Seleccionar"],
               [["B"], "Volver o cerrar"],
-              [["X"], "Opciones del juego · buscar en la Biblioteca"],
+              [["X"], "Opciones del juego; en la Biblioteca, buscar"],
               [["Y"], "Jugar, reanudar o ir al juego"],
               [["LB", "RB"], "Sección anterior / siguiente"],
               [["LT", "RT"], "Desplazarse una pantalla"],
@@ -665,7 +669,7 @@ function QuickResumeSettings() {
       </Row>
       <Row
         title="Suspensión profunda"
-        hint="Tras congelar el juego, NOVA pide a Windows que recorte su RAM residente (EmptyWorkingSet). Windows decide si esas páginas pasan a memoria comprimida, a la lista standby o al archivo de paginación. La cifra liberada se mide después; la primera reanudación puede tardar algo más."
+        hint="Tras congelar el juego, NOVA pide a Windows que recorte su RAM residente (EmptyWorkingSet). Windows suele guardar una parte comprimida en la propia RAM, así que no se libera toda: NOVA mide unos segundos después la que quedó libre. La primera reanudación puede tardar algo más."
       >
         <Toggle label="Suspensión profunda" on={deep} onChange={setDeep} />
       </Row>
@@ -717,7 +721,7 @@ function PowerContinuity() {
     [
       "Última comprobación",
       p.last_recovery
-        ? `${relative(p.last_recovery.at)} · ${p.last_recovery.preserved} conservadas, ${p.last_recovery.lost} perdidas`
+        ? `${relative(p.last_recovery.at)}: ${p.last_recovery.preserved} conservadas, ${p.last_recovery.lost} perdidas`
         : "sin comprobaciones en esta ejecución",
     ],
   ];
@@ -753,15 +757,15 @@ function PowerContinuity() {
       </SettingsGroup>
       <SettingsGroup title="Qué sobrevive a qué">
         {p.tiers.map((t) => (
-          <Row key={t.tier} title={`${t.tier} · ${t.label}`} hint={t.note}>
-            <span className={t.survives.length ? "" : "muted"}>{t.survives.length ? t.survives.map((x) => SURVIVES[x] ?? x).join(" · ") : "Nada"}</span>
+          <Row key={t.tier} title={`${t.label} (${t.tier})`} hint={t.note}>
+            <span className={t.survives.length ? "" : "muted"}>{t.survives.length ? t.survives.map((x) => SURVIVES[x] ?? x).join(", ") : "Nada"}</span>
           </Row>
         ))}
       </SettingsGroup>
       {p.events.length > 0 && (
         <SettingsGroup title="Diario de energía">
           {p.events.map((e) => (
-            <Row key={e.id} title={POWER_EVENT[e.kind] ?? e.kind} hint={e.kind === "RECONCILED" && e.detail ? `${String(e.detail.preserved ?? 0)} conservadas · ${String(e.detail.lost ?? 0)} perdidas` : undefined}>
+            <Row key={e.id} title={POWER_EVENT[e.kind] ?? e.kind} hint={e.kind === "RECONCILED" && e.detail ? `${String(e.detail.preserved ?? 0)} conservadas, ${String(e.detail.lost ?? 0)} perdidas` : undefined}>
               <span className="muted num">{relative(e.at)}</span>
             </Row>
           ))}
@@ -786,7 +790,7 @@ function Memory() {
     ["VRAM dedicada en uso", m?.gpu_dedicated_used_bytes != null ? bytes(m.gpu_dedicated_used_bytes) : "no disponible"],
     [
       "Archivo de paginación",
-      pf ? `${pf.system_managed === true ? "Administrado por Windows" : pf.system_managed === false ? "Tamaño fijo" : "Sin archivo"}${pf.current_bytes != null ? ` · ${bytes(pf.current_bytes)}` : ""}` : "no disponible",
+      pf ? `${pf.system_managed === true ? "Administrado por Windows" : pf.system_managed === false ? "Tamaño fijo" : "Sin archivo"}${pf.current_bytes != null ? `, ${bytes(pf.current_bytes)}` : ""}` : "no disponible",
     ],
     ["Crecimiento posible (estimación)", pf?.growth_estimate_bytes != null ? bytes(pf.growth_estimate_bytes) : "no disponible"],
     ["Tendencia de la memoria comprometida", qr?.commit_trend_per_min != null ? `${qr.commit_trend_per_min >= 0 ? "+" : "−"}${bytes(Math.abs(qr.commit_trend_per_min))} por minuto` : "no disponible"],
@@ -848,7 +852,7 @@ function Integrations() {
             </div>
             {p.presence.state === "DETECTED" && <p className="mono provider__path">{p.presence.location}</p>}
             <p className="provider__count">
-              {p.games_found} {p.games_found === 1 ? "juego" : "juegos"} · último escaneo: {relative(p.last_scan_at).toLowerCase()}
+              {p.games_found} {p.games_found === 1 ? "juego" : "juegos"}, último escaneo {relative(p.last_scan_at).toLowerCase()}
             </p>
             {p.error && <p className="provider__error">{p.error}</p>}
           </article>
@@ -919,7 +923,7 @@ function About() {
             <div>
               <dt>Versión</dt>
               <dd className="num">
-                {agent.version} · protocolo {agent.protocol}
+                {agent.version}, protocolo {agent.protocol}
               </dd>
             </div>
             <div>

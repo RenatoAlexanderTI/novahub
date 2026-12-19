@@ -1,0 +1,16 @@
+[package]
+name = "nova-gpulab"
+description = "Laboratorio de presión de VRAM (experimental): límites de seguridad, controlador, verificador e informes. Sin código gráfico."
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+nova-memory.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

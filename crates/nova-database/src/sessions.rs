@@ -20,7 +20,7 @@ const COLUMNS: &str = "id, game_id, game_name, install_path, tier, state, failur
     checkpoint_slot, checkpoint_saved_at, emu_json, pinned, priority, orphaned, vram_bytes,
     gpu_shared_bytes, suspend_ms, resume_ms, deep, private_ws_before, private_ws_after,
     cpu_time_at_suspend_ms, devices_fp, main_hwnd, window_stage, window_stage_at, hidden_windows_json,
-    continuity, continuity_at";
+    continuity, continuity_at, qrx_fault";
 
 impl<'c> SessionRepo<'c> {
     pub(crate) fn new(conn: &'c Connection) -> Self {
@@ -81,7 +81,7 @@ impl<'c> SessionRepo<'c> {
 
     pub fn insert(&self, s: &Session) -> DbResult<()> {
         self.conn.execute(
-            &format!("INSERT INTO sessions ({COLUMNS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35,?36,?37,?38,?39,?40,?41)"),
+            &format!("INSERT INTO sessions ({COLUMNS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35,?36,?37,?38,?39,?40,?41,?42)"),
             params_of(s)?,
         )?;
         self.event(&s.id, None, Some(s.state), s.detail.as_deref(), s.launched_at.unwrap_or_default())?;
@@ -99,7 +99,7 @@ impl<'c> SessionRepo<'c> {
                 gpu_shared_bytes=?28, suspend_ms=?29, resume_ms=?30, deep=?31, private_ws_before=?32,
                 private_ws_after=?33, cpu_time_at_suspend_ms=?34, devices_fp=?35, main_hwnd=?36,
                 window_stage=?37, window_stage_at=?38, hidden_windows_json=?39, continuity=?40,
-                continuity_at=?41
+                continuity_at=?41, qrx_fault=?42
              WHERE id=?1",
             params_of(s)?,
         )?;
@@ -110,6 +110,16 @@ impl<'c> SessionRepo<'c> {
             self.event(&s.id, prev, Some(s.state), note.or(s.detail.as_deref()), now)?;
         }
         Ok(())
+    }
+
+    /// RAM liberada, medida después de suspender. Solo si sigue en **esa** suspensión: no pisa una
+    /// sesión reanudada, cerrada o suspendida otra vez. Devuelve si se guardó.
+    pub fn set_ram_freed(&self, id: &SessionId, captured_at: Timestamp, bytes: u64) -> DbResult<bool> {
+        let n = self.conn.execute(
+            "UPDATE sessions SET resident_freed_bytes = ?3 WHERE id = ?1 AND captured_at = ?2 AND state = ?4",
+            params![id.as_str(), captured_at, bytes as i64, SessionState::Suspended.key()],
+        )?;
+        Ok(n == 1)
     }
 
     pub fn event(
@@ -262,6 +272,7 @@ fn params_of(s: &Session) -> DbResult<rusqlite::ParamsFromIter<Vec<Value>>> {
         t((!s.hidden_windows.is_empty()).then(|| serde_json::to_string(&s.hidden_windows)).transpose()?),
         t(s.continuity.map(|c| c.key().to_string())),
         i(s.continuity_at),
+        t(s.fault.map(|f| f.key().to_string())),
     ];
     Ok(rusqlite::params_from_iter(vals))
 }
@@ -337,6 +348,7 @@ fn row_to_session(r: &Row<'_>) -> rusqlite::Result<DbResult<Session>> {
         },
         continuity: r.get::<_, Option<String>>(39)?.and_then(|k| Continuity::from_key(&k)),
         continuity_at: r.get(40)?,
+        fault: r.get::<_, Option<String>>(41)?.and_then(|k| nova_core::qrx::QrxFault::from_key(&k)),
     }))
 }
 
@@ -347,6 +359,23 @@ mod tests {
 
     fn session(game: &str) -> Session {
         Session::new(SessionRepo::new_id(), GameId(game.into()), "Juego".into(), SessionTier::Qr1, 100)
+    }
+
+    #[test]
+    fn ram_freed_only_reaches_the_same_suspension() {
+        let db = Database::open_in_memory().unwrap();
+        let repo = db.sessions();
+        let mut s = session("g1");
+        s.state = SessionState::Suspended;
+        s.captured_at = Some(200);
+        repo.insert(&s).unwrap();
+        assert!(!repo.set_ram_freed(&s.id, 199, 7).unwrap(), "otra suspensión");
+        assert!(repo.set_ram_freed(&s.id, 200, 7).unwrap());
+        assert_eq!(repo.get(&s.id).unwrap().resident_ram_freed_bytes, Some(7));
+        s.state = SessionState::Running;
+        repo.save(&s, None, None, 300).unwrap();
+        assert!(!repo.set_ram_freed(&s.id, 200, 9).unwrap(), "ya se reanudó");
+        assert_eq!(repo.get(&s.id).unwrap().resident_ram_freed_bytes, None);
     }
 
     #[test]

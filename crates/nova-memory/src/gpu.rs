@@ -13,6 +13,107 @@ pub fn pid_of_instance(name: &str) -> Option<u32> {
     rest.split('_').next()?.parse().ok()
 }
 
+/// Identificador de un adaptador (LUID): la misma pareja que da DXGI en `AdapterLuid`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Luid {
+    pub high: u32,
+    pub low: u32,
+}
+
+/// Extrae el adaptador de `luid_0x00000000_0x0000D1F2_phys_0` o `pid_1234_luid_0x…`.
+pub fn luid_of_instance(name: &str) -> Option<Luid> {
+    let rest = &name[name.find("luid_")? + 5..];
+    let mut it = rest.split('_');
+    let mut hex = || u32::from_str_radix(it.next()?.strip_prefix("0x")?, 16).ok();
+    Some(Luid { high: hex()?, low: hex()? })
+}
+
+/// Memoria de un adaptador en todo el sistema, según Windows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AdapterMem {
+    pub dedicated: u64,
+    pub shared: u64,
+    /// Memoria asignada (comprometida) por todos los procesos, esté donde esté.
+    pub committed: Option<u64>,
+}
+
+/// Memoria de un proceso en **un** adaptador. Son contadores por proceso: dicen cuánto, no qué
+/// asignaciones ni si una en concreto es residente.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProcessAdapterMem {
+    pub dedicated: u64,
+    pub shared: u64,
+    /// Memoria asignada (comprometida): no baja porque Windows la desplace.
+    pub committed: Option<u64>,
+}
+
+/// Adaptador y procesos leídos en la misma consulta.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AdapterSnapshot {
+    pub adapter: AdapterMem,
+    pub processes: HashMap<u32, ProcessAdapterMem>,
+}
+
+/// Contadores de rendimiento de Windows, leídos a la vez.
+pub(crate) fn read_counters(paths: &[&str]) -> Option<Vec<Option<Counter>>> {
+    platform::read_many(paths)
+}
+
+/// Memoria de un adaptador concreto y de cada proceso que lo usa (equipos con varias GPU).
+/// `None` si Windows no ofrece los contadores o no conoce ese adaptador.
+pub fn adapter_snapshot(luid: Luid) -> Option<AdapterSnapshot> {
+    let mut r = platform::read_many(&[
+        r"\GPU Adapter Memory(*)\Dedicated Usage",
+        r"\GPU Adapter Memory(*)\Shared Usage",
+        r"\GPU Adapter Memory(*)\Total Committed",
+        r"\GPU Process Memory(*)\Dedicated Usage",
+        r"\GPU Process Memory(*)\Shared Usage",
+        r"\GPU Process Memory(*)\Total Committed",
+    ])?
+    .into_iter();
+    let mut next = || r.next().flatten();
+    build_snapshot(luid, next()?, next().unwrap_or_default(), next(), next()?, next().unwrap_or_default(), next())
+}
+
+type Counter = Vec<(String, u64)>;
+
+fn build_snapshot(
+    luid: Luid,
+    ad_ded: Counter,
+    ad_sha: Counter,
+    ad_com: Option<Counter>,
+    pr_ded: Counter,
+    pr_sha: Counter,
+    pr_com: Option<Counter>,
+) -> Option<AdapterSnapshot> {
+    let here = |c: Counter| c.into_iter().filter(move |(n, _)| luid_of_instance(n) == Some(luid)).collect::<Vec<_>>();
+    let sum = |c: Counter| c.iter().map(|(_, v)| v).sum::<u64>();
+    let ad_ded = here(ad_ded);
+    if ad_ded.is_empty() {
+        return None;
+    }
+    let mut s = AdapterSnapshot {
+        adapter: AdapterMem { dedicated: sum(ad_ded), shared: sum(here(ad_sha)), committed: ad_com.map(|c| sum(here(c))) },
+        ..Default::default()
+    };
+    for (n, v) in here(pr_ded) {
+        if let Some(p) = pid_of_instance(&n) {
+            s.processes.entry(p).or_default().dedicated += v;
+        }
+    }
+    for (n, v) in here(pr_sha) {
+        if let Some(p) = pid_of_instance(&n) {
+            s.processes.entry(p).or_default().shared += v;
+        }
+    }
+    for (n, v) in here(pr_com.unwrap_or_default()) {
+        if let Some(p) = pid_of_instance(&n) {
+            *s.processes.entry(p).or_default().committed.get_or_insert(0) += v;
+        }
+    }
+    Some(s)
+}
+
 /// Memoria GPU de un proceso, medida.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
 pub struct GpuProcMem {
@@ -160,21 +261,38 @@ mod platform {
 
     /// Lee un contador con comodín. Los contadores de memoria son instantáneos: basta una muestra.
     pub fn read(path: &str) -> Option<Vec<(String, u64)>> {
-        // SAFETY: llamadas PDH con punteros a variables locales y un búfer del tamaño pedido.
+        read_many(&[path])?.pop().flatten()
+    }
+
+    /// Varios contadores en una sola recogida (mismo instante). Cada uno puede faltar por separado.
+    pub fn read_many(paths: &[&str]) -> Option<Vec<Option<super::Counter>>> {
+        // SAFETY: llamadas PDH con punteros a variables locales que viven durante la llamada.
         unsafe {
             let mut q = 0isize;
             if PdhOpenQueryW(std::ptr::null(), 0, &mut q) != ERROR_SUCCESS {
                 return None;
             }
             let q = Query(q);
-            let mut c = 0isize;
-            let p = wide(path);
-            if PdhAddEnglishCounterW(q.0, p.as_ptr(), 0, &mut c) != ERROR_SUCCESS {
-                return None;
-            }
+            let counters: Vec<Option<isize>> = paths
+                .iter()
+                .map(|path| {
+                    let mut c = 0isize;
+                    let p = wide(path);
+                    (PdhAddEnglishCounterW(q.0, p.as_ptr(), 0, &mut c) == ERROR_SUCCESS).then_some(c)
+                })
+                .collect();
             if PdhCollectQueryData(q.0) != ERROR_SUCCESS {
                 return None;
             }
+            Some(counters.into_iter().map(|c| values(c?)).collect())
+        }
+    }
+
+    /// # Safety
+    /// `c` pertenece a una consulta abierta con una muestra ya recogida.
+    unsafe fn values(c: isize) -> Option<Vec<(String, u64)>> {
+        // SAFETY: contador válido (contrato) y búfer del tamaño pedido por PDH.
+        unsafe {
             let (mut size, mut count) = (0u32, 0u32);
             let r = PdhGetFormattedCounterArrayW(c, PDH_FMT_LARGE, &mut size, &mut count, std::ptr::null_mut());
             if r != PDH_MORE_DATA || size == 0 {
@@ -238,6 +356,9 @@ mod platform {
     pub fn read(_path: &str) -> Option<Vec<(String, u64)>> {
         None
     }
+    pub fn read_many(_paths: &[&str]) -> Option<Vec<Option<super::Counter>>> {
+        None
+    }
     pub fn read_rate(_path: &str, _ms: u32) -> Option<Vec<(String, f64)>> {
         None
     }
@@ -249,5 +370,29 @@ mod tests {
     fn instance_names() {
         assert_eq!(super::pid_of_instance("pid_1234_luid_0x00000000_0x0000D1F2_phys_0"), Some(1234));
         assert_eq!(super::pid_of_instance("luid_0x00000000_0x0000D1F2_phys_0"), None);
+    }
+
+    #[test]
+    fn adapters_are_told_apart() {
+        use super::*;
+        let a = Luid { high: 0, low: 0xD1F2 };
+        assert_eq!(luid_of_instance("luid_0x00000000_0x0000D1F2_phys_0"), Some(a));
+        assert_eq!(luid_of_instance("pid_7_luid_0x00000000_0x0000D1F2_phys_0"), Some(a));
+        assert_eq!(luid_of_instance("pid_7_phys_0"), None);
+        let c = |items: &[(&str, u64)]| items.iter().map(|(n, v)| (n.to_string(), *v)).collect::<Vec<_>>();
+        let s = build_snapshot(
+            a,
+            c(&[("luid_0x0_0xD1F2_phys_0", 900), ("luid_0x0_0xAAAA_phys_0", 50)]),
+            c(&[("luid_0x0_0xD1F2_phys_0", 30)]),
+            None,
+            c(&[("pid_7_luid_0x0_0xD1F2_phys_0", 400), ("pid_7_luid_0x0_0xAAAA_phys_0", 50)]),
+            c(&[("pid_7_luid_0x0_0xD1F2_phys_0", 20)]),
+            Some(c(&[("pid_7_luid_0x0_0xD1F2_phys_0", 500)])),
+        )
+        .unwrap();
+        assert_eq!(s.adapter, AdapterMem { dedicated: 900, shared: 30, committed: None });
+        assert_eq!(s.processes[&7], ProcessAdapterMem { dedicated: 400, shared: 20, committed: Some(500) });
+        let other = Luid { high: 1, low: 1 };
+        assert!(build_snapshot(other, c(&[("luid_0x0_0xD1F2_phys_0", 900)]), vec![], None, vec![], vec![], None).is_none());
     }
 }

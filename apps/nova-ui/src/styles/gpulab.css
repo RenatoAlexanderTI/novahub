@@ -1,0 +1,172 @@
+/* Laboratorio de VRAM (Ajustes). Los dos colores de serie están validados entre sí y contra --pane
+   (contraste y daltonismo); el gris de «otros programas» es contexto, no una serie. */
+.lab__actions,
+.lab__facts,
+.lab__result {
+  margin-top: var(--s-5);
+}
+.lab__status {
+  font-size: var(--t-small);
+  color: var(--text-2);
+}
+.lab__result {
+  --lab-target: #4f9be0;
+  --lab-own: #d9803f;
+  --lab-rest: rgb(var(--c-light) / 0.14);
+}
+
+.lab__chart {
+  margin: 0;
+  padding: var(--s-5);
+  border-radius: var(--radius-lg);
+  background: var(--pane-solid);
+  border: var(--hairline);
+}
+.lab__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-5);
+  margin-bottom: var(--s-4);
+  font-size: var(--t-small);
+  color: var(--text-2);
+}
+.lab__legend > :last-child {
+  margin-left: auto;
+  color: var(--text-3);
+}
+.lab__key {
+  display: inline-block;
+  width: calc(12 * var(--u));
+  height: calc(12 * var(--u));
+  margin-right: calc(6 * var(--u));
+  border-radius: calc(3 * var(--u));
+  vertical-align: -1px;
+}
+.lab__key--target {
+  background: var(--lab-target);
+}
+.lab__key--lab {
+  background: var(--lab-own);
+}
+.lab__key--rest {
+  background: rgb(var(--c-light) / 0.3);
+}
+
+.lab__plot {
+  position: relative;
+  height: calc(260 * var(--u));
+}
+.lab__plot svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-bottom: var(--hairline-strong);
+}
+.lab__plot line,
+.lab__edge {
+  vector-effect: non-scaling-stroke;
+}
+.lab__grid {
+  stroke: var(--edge);
+}
+.lab__phase {
+  stroke: var(--edge-strong);
+  stroke-dasharray: 3 4;
+}
+.lab__cross {
+  stroke: var(--text-2);
+}
+.lab__rest {
+  fill: var(--lab-rest);
+}
+.lab__lab {
+  fill: color-mix(in srgb, var(--lab-own) 45%, transparent);
+}
+.lab__target {
+  fill: color-mix(in srgb, var(--lab-target) 45%, transparent);
+}
+.lab__edge {
+  fill: none;
+  stroke-width: 2px;
+}
+.lab__edge--target {
+  stroke: var(--lab-target);
+}
+.lab__edge--lab {
+  stroke: var(--lab-own);
+}
+.lab__tip {
+  position: absolute;
+  top: var(--s-2);
+  display: flex;
+  flex-direction: column;
+  gap: calc(2 * var(--u));
+  margin: 0 var(--s-3);
+  padding: var(--s-3) var(--s-4);
+  border-radius: var(--radius-sm);
+  background: var(--sky-3);
+  font-size: var(--t-small);
+  color: var(--text-2);
+  pointer-events: none;
+}
+.lab__tip strong,
+.lab__tip b {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.lab__phases {
+  position: relative;
+  height: calc(22 * var(--u));
+  margin-top: var(--s-2);
+  font-size: var(--t-micro);
+  color: var(--text-3);
+}
+.lab__phases span {
+  position: absolute;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lab__verdict {
+  margin-top: var(--s-5);
+}
+.lab__outcome {
+  font-size: var(--t-h3);
+  font-weight: 600;
+  color: var(--text);
+}
+.lab__outcome span {
+  font-size: var(--t-body);
+  font-weight: 400;
+  color: var(--text-2);
+}
+.lab__reasons {
+  display: grid;
+  gap: var(--s-1);
+  margin: var(--s-3) 0 0;
+  padding: 0;
+  list-style: none;
+  max-width: 78ch;
+  color: var(--text-2);
+}
+.lab__table {
+  width: 100%;
+  margin-top: var(--s-5);
+  border-collapse: collapse;
+  font-size: var(--t-small);
+}
+.lab__table th,
+.lab__table td {
+  padding: var(--s-3) var(--s-3) var(--s-3) 0;
+  border-bottom: var(--hairline);
+  text-align: left;
+  font-weight: 400;
+}
+.lab__table thead th {
+  color: var(--text-3);
+}
+.lab__table tbody th {
+  color: var(--text);
+}

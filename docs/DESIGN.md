@@ -1,12 +1,12 @@
 # NOVA — Sistema visual
 
-El sistema visual vigente está en [`/DESIGN.md`](../DESIGN.md) («El planetario en función»): cúpula de
-cielo profundo, retícula celeste, títulos en Archivo ancho, luz de estrella para la acción principal y
-el foco, y rosa H-alfa como color propio de NOVA. Sus tokens están en
-`apps/nova-ui/src/styles/tokens.css`; la ficha para herramientas, en `.impeccable/design.json`.
+El sistema vigente es **NOVA 4.0 «Aurora»** y está en [`/DESIGN.md`](../DESIGN.md): el arte del juego
+ocupa la pantalla, las superficies son grafito con un leve tinte de ese arte, el blanco es la acción
+principal y el foco, y el verde aurora es el color propio de NOVA. Los tokens están en
+`apps/nova-ui/src/styles/tokens.css`.
 
-El sistema anterior (grafito azulado con ámbar «standby») quedó **reemplazado** en el rediseño de
-consola (diciembre de 2026). No lo uses como referencia.
+Los sistemas anteriores («El planetario en función», con cúpula y rosa H-alfa, y el grafito con ámbar)
+quedan **reemplazados**. No los uses como referencia.
 
-Detalles de la experiencia de consola (mando, combinación para abrir NOVA, NOVA Sound, preferencias):
-[NOVA-CONSOLE-UI.md](NOVA-CONSOLE-UI.md).
+Estructura de la interfaz, pantallas y pruebas: [QR-X-UI-ARCHITECTURE.md](QR-X-UI-ARCHITECTURE.md).
+Mando, combinación para abrir NOVA, sonido y preferencias: [NOVA-CONSOLE-UI.md](NOVA-CONSOLE-UI.md).

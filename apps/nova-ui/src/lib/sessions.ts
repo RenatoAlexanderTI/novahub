@@ -6,13 +6,15 @@ import type { Game, ResumeStage, Session, SessionBadge, SessionState, SessionTie
 
 /** Estado visible en el Switcher y en Quick Resume. */
 export type VisibleState =
-  | "playing" | "background" | "suspending" | "suspended" | "resuming" | "starting" | "closing" | "incompatible" | "lost" | "error";
+  | "playing" | "background" | "suspending" | "suspended" | "saved" | "resuming" | "starting" | "closing" | "incompatible" | "lost" | "error";
 
 export const VISIBLE_LABEL: Record<VisibleState, string> = {
   playing: "Jugando",
   background: "En segundo plano",
   suspending: "Suspendiendo",
   suspended: "Suspendido",
+  // En disco (QRE): no hay proceso congelado, así que no se llama «suspendido».
+  saved: "Guardado",
   resuming: "Reanudando",
   closing: "Cerrando",
   starting: "Iniciando",
@@ -59,8 +61,9 @@ export function visibleState(
     case "CAPTURING":
       return "suspending";
     case "SUSPENDED":
-    case "SAVED":
       return "suspended";
+    case "SAVED":
+      return "saved";
     case "RESTORING":
       return "resuming";
     case "CLOSING":
@@ -121,4 +124,4 @@ export function gameStatus(game: Pick<Game, "install_state" | "session"> | null,
 }
 
 /** Estados que se marcan sobre la portada (los demás van en la línea de texto). */
-export const CHIP_STATES: GameStatus[] = ["playing", "background", "suspending", "suspended", "resuming", "starting", "closing", "lost", "error", "incompatible"];
+export const CHIP_STATES: GameStatus[] = ["playing", "background", "suspending", "suspended", "saved", "resuming", "starting", "closing", "lost", "error", "incompatible"];

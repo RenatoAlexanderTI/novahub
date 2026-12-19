@@ -143,10 +143,10 @@ export function QrCompatPanel({ gameId, refreshKey }: { gameId: string; refreshK
                 <time className="num">{new Date(a.at * 1000).toLocaleString("es")}</time>
                 <span>
                   <strong>{OUTCOME_LABEL[a.outcome]}</strong>
-                  {roleText(a) ? ` · ${roleText(a)}` : ""}
-                  {a.kind ? ` · ${a.kind}` : ""}
-                  {a.threads.length ? ` · hilos ${a.threads.slice(0, 6).join(", ")}${a.threads.length > 6 ? "…" : ""}` : ""}
-                  {` — ${a.cause}`}
+                  {roleText(a) ? `, ${roleText(a)}` : ""}
+                  {a.kind ? `, ${a.kind}` : ""}
+                  {a.threads.length ? `, hilos ${a.threads.slice(0, 6).join(", ")}${a.threads.length > 6 ? "…" : ""}` : ""}
+                  {`. ${a.cause}`}
                   {a.rollback ? ` Recuperación: ${a.rollback}.` : ""}
                   {a.recovery_ms != null ? ` (${a.recovery_ms} ms)` : ""}
                 </span>

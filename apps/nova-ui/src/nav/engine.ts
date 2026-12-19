@@ -240,7 +240,8 @@ export function findNext(active: HTMLElement, dir: Dir, items: HTMLElement[] = n
   // dirección): una fila de portadas o un segmentado conservan su posición.
   const z = zoneOf(pick);
   if (z && z !== zone) {
-    const mem = zoneMemory.get(z);
+    // Sin recuerdo, una barra de secciones se entra por la sección actual, no por la más cercana.
+    const mem = zoneMemory.get(z) ?? z.querySelector<HTMLElement>('[data-nav][aria-current="page"]');
     if (mem && mem !== pick && mem.isConnected && items.includes(mem) && score(a, mem.getBoundingClientRect(), dir) !== null) return mem;
   }
   return pick;

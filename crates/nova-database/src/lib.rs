@@ -7,6 +7,7 @@
 pub mod library;
 pub mod migrations;
 pub mod power;
+pub mod qrx;
 pub mod sessions;
 pub mod settings;
 
@@ -60,6 +61,10 @@ impl Database {
 
     pub fn power(&self) -> power::PowerRepo<'_> {
         power::PowerRepo::new(&self.conn)
+    }
+
+    pub fn qrx(&self) -> qrx::QrxRepo<'_> {
+        qrx::QrxRepo::new(&self.conn)
     }
 
     pub fn sessions(&self) -> sessions::SessionRepo<'_> {

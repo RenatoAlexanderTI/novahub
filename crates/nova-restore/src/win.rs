@@ -217,6 +217,42 @@ extern "system" {
     fn IsZoomed(hwnd: Hwnd) -> Bool;
 }
 
+#[link(name = "version")]
+extern "system" {
+    fn GetFileVersionInfoSizeW(file: *const u16, handle: *mut u32) -> u32;
+    fn GetFileVersionInfoW(file: *const u16, handle: u32, len: u32, data: *mut c_void) -> Bool;
+    fn VerQueryValueW(block: *const c_void, sub: *const u16, value: *mut *mut c_void, len: *mut u32) -> Bool;
+}
+
+/// Versión declarada en los recursos de un ejecutable (`1.19.1.0`). `None` si no la declara.
+pub fn file_version(path: &std::path::Path) -> Option<String> {
+    let wide: Vec<u16> = path.to_string_lossy().encode_utf16().chain(std::iter::once(0)).collect();
+    let root: Vec<u16> = "\\".encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: `wide` y `root` terminan en cero y viven durante las llamadas; `data` tiene el tamaño
+    // que pidió Windows (alineado a 4) y `value` apunta dentro de él.
+    unsafe {
+        let mut ignored = 0u32;
+        let len = GetFileVersionInfoSizeW(wide.as_ptr(), &mut ignored);
+        if len == 0 {
+            return None;
+        }
+        let mut data = vec![0u32; (len as usize).div_ceil(4)];
+        if GetFileVersionInfoW(wide.as_ptr(), 0, len, data.as_mut_ptr().cast()) == 0 {
+            return None;
+        }
+        let (mut value, mut size) = (std::ptr::null_mut::<c_void>(), 0u32);
+        // VS_FIXEDFILEINFO: la firma y, en los campos 2 y 3, la versión del archivo.
+        if VerQueryValueW(data.as_ptr().cast(), root.as_ptr(), &mut value, &mut size) == 0 || size < 16 || value.is_null() {
+            return None;
+        }
+        let f = std::slice::from_raw_parts(value.cast::<u32>(), 4);
+        if f[0] != 0xFEEF_04BD || (f[2] == 0 && f[3] == 0) {
+            return None;
+        }
+        Some(format!("{}.{}.{}.{}", f[2] >> 16, f[2] & 0xFFFF, f[3] >> 16, f[3] & 0xFFFF))
+    }
+}
+
 /// Estado de una ventana (lecturas sin efectos). `None` si ya no existe.
 fn window_info_of(hwnd: Hwnd) -> Option<WindowInfo> {
     // SAFETY: lecturas sobre una ventana; todas toleran un HWND inválido.

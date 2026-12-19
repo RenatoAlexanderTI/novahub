@@ -14,9 +14,26 @@ nova-database.workspace = true
 nova-providers.workspace = true
 nova-storage.workspace = true
 nova-memory.workspace = true
+nova-gpulab.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
+
+# Direct3D 12 y DXGI para `nova-gpu-lab`: la misma versión que ya fija Cargo.lock (la usa Tauri).
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.62"
+features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Direct3D",
+  "Win32_Graphics_Direct3D12",
+  "Win32_Graphics_Dxgi",
+  "Win32_Graphics_Dxgi_Common",
+  "Win32_Security",
+  "Win32_System_JobObjects",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Registry",
+  "Win32_System_Threading",
+]
 
 [lints]
 workspace = true

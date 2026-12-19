@@ -11,6 +11,8 @@
 //! `--multi`: además de la principal abre una ventana secundaria con título («panel»), una
 //! ventana de herramientas y un diálogo con dueño (la principal), como algunos juegos y lanzadores
 //! (`nova-qr-lab hide`).
+//! `--ram MB`: el proceso principal ocupa esa memoria (media página aleatoria y media repetida) y la
+//! recorre sin parar, para medir cuánta queda libre al suspender (`nova-qr-lab ram`).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -46,6 +48,26 @@ fn main() {
     let mut ballast = vec![0u8; 200 * 1024 * 1024];
     for i in (0..ballast.len()).step_by(4096) {
         ballast[i] = (i % 251) as u8;
+    }
+
+    let ram = args.iter().position(|a| a == "--ram").and_then(|i| args.get(i + 1)?.parse::<usize>().ok());
+    if let Some(mb) = ram.filter(|_| !child) {
+        std::thread::spawn(move || {
+            let mut x = 88_172_645_463_325_252u64;
+            let mut data = vec![0u64; mb << 17];
+            for (i, w) in data.iter_mut().enumerate() {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                *w = if i % 512 < 256 { x } else { (i / 512) as u64 };
+            }
+            loop {
+                for page in data.chunks(512) {
+                    std::hint::black_box(page[0]);
+                }
+                std::thread::sleep(Duration::from_millis(250));
+            }
+        });
     }
 
     let counter = Arc::new(AtomicU64::new(0));

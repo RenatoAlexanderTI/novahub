@@ -16,15 +16,19 @@
 //! - **Espacio en disco**: `has_room_for` exige el doble del tamaño + un margen.
 
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::emulators::sha256_file;
+use crate::environment::EnvironmentFingerprint;
 
-/// Versión del formato del manifiesto.
-pub const MANIFEST_VERSION: u32 = 1;
+/// Versión del formato del manifiesto. La 2 añade la huella del entorno; los manifiestos de la 1
+/// siguen siendo válidos (sin huella: el entorno es desconocido, no incompatible).
+pub const MANIFEST_VERSION: u32 = 2;
+/// Versión más antigua que se sabe leer.
+pub const OLDEST_MANIFEST_VERSION: u32 = 1;
 /// Margen de disco libre que se exige además del doble del tamaño del estado.
 pub const DISK_MARGIN: u64 = 256 * 1024 * 1024;
 
@@ -47,6 +51,9 @@ pub struct CheckpointManifest {
     pub saved_at: i64,
     /// Versión de NOVA que lo escribió.
     pub nova_version: String,
+    /// Juego, núcleo y emulador con los que se guardó (ver [`crate::environment`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<EnvironmentFingerprint>,
 }
 
 /// Por qué un checkpoint no es válido.
@@ -106,6 +113,12 @@ impl CheckpointStore {
         serde_json::from_str(&raw).ok()
     }
 
+    /// Manifiesto actual **sin** comprobar el archivo (para mostrar información; antes de restaurar
+    /// se usa [`Self::latest_valid`]).
+    pub fn manifest(&self) -> Option<CheckpointManifest> {
+        self.read_manifest(MANIFEST)
+    }
+
     /// El checkpoint válido más reciente: el actual o, si está dañado, el anterior.
     pub fn latest_valid(&self) -> Option<CheckpointManifest> {
         [MANIFEST, MANIFEST_PREV].into_iter().filter_map(|n| self.read_manifest(n)).find(|m| self.validate(m).is_ok())
@@ -123,6 +136,9 @@ impl CheckpointStore {
         let final_path = self.state_path(m);
         let tmp = self.dir.join(format!(".{}.tmp", m.file));
         fs::copy(source, &tmp)?;
+        // En disco de verdad antes de publicarlo: un corte de luz no debe dejar un manifiesto que
+        // apunte a datos que solo estaban en la caché de Windows.
+        fs::OpenOptions::new().write(true).open(&tmp)?.sync_all()?;
         if let Err(e) = validate_file(&tmp, m) {
             let _ = fs::remove_file(&tmp);
             return Err(io::Error::new(io::ErrorKind::InvalidData, e.message()));
@@ -186,7 +202,7 @@ impl CheckpointStore {
 }
 
 fn validate_file(path: &Path, m: &CheckpointManifest) -> Result<(), Invalid> {
-    if m.version != MANIFEST_VERSION {
+    if !(OLDEST_MANIFEST_VERSION..=MANIFEST_VERSION).contains(&m.version) {
         return Err(Invalid::UnsupportedVersion(m.version));
     }
     let meta = fs::metadata(path).map_err(|_| Invalid::Missing)?;
@@ -202,7 +218,10 @@ fn validate_file(path: &Path, m: &CheckpointManifest) -> Result<(), Invalid> {
 
 fn write_atomic(path: &Path, m: &CheckpointManifest) -> io::Result<()> {
     let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, serde_json::to_vec_pretty(m).map_err(io::Error::other)?)?;
+    let mut f = fs::File::create(&tmp)?;
+    f.write_all(&serde_json::to_vec_pretty(m).map_err(io::Error::other)?)?;
+    f.sync_all()?;
+    drop(f);
     fs::rename(&tmp, path)
 }
 
@@ -223,7 +242,29 @@ mod tests {
             sha256: sha256_file(path).unwrap(),
             saved_at: at,
             nova_version: "test".into(),
+            environment: None,
         }
+    }
+
+    #[test]
+    fn manifests_from_previous_versions_stay_valid() {
+        let t = tempfile::tempdir().unwrap();
+        let store = CheckpointStore::at(t.path().join("store"));
+        fs::create_dir_all(store.dir()).unwrap();
+        fs::write(store.dir().join("a.state"), b"hola").unwrap();
+        let sha = sha256_file(&store.dir().join("a.state")).unwrap();
+        // Tal como lo escribía la versión 1: sin «environment».
+        let v1 = format!(
+            r#"{{"version":1,"session_id":"s","game_id":null,"game_name":"J","adapter":"retroarch","slot":0,"file":"a.state","bytes":4,"sha256":"{sha}","saved_at":1,"nova_version":"2.0"}}"#
+        );
+        fs::write(store.dir().join(MANIFEST), v1).unwrap();
+        let m = store.latest_valid().expect("el formato anterior se sigue leyendo");
+        assert!(m.environment.is_none());
+        // Un formato futuro no se interpreta a ciegas.
+        let future = fs::read_to_string(store.dir().join(MANIFEST)).unwrap().replace("\"version\":1", "\"version\":99");
+        fs::write(store.dir().join(MANIFEST), future).unwrap();
+        assert!(store.latest_valid().is_none());
+        assert_eq!(store.validate(&store.manifest().unwrap()), Err(Invalid::UnsupportedVersion(99)));
     }
 
     #[test]

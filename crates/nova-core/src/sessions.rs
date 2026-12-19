@@ -380,7 +380,8 @@ pub struct Session {
     pub processes: Vec<SessionProc>,
     /// RAM residente del juego antes de suspender (medida).
     pub working_set_bytes: Option<u64>,
-    /// RAM residente liberada, **medida** (diferencia de working set). Nunca estimada.
+    /// RAM que quedó libre en el equipo, medida unos segundos después de suspender: lo recortado
+    /// menos lo que Windows conservó comprimido en la propia RAM. `None` hasta entonces.
     pub resident_ram_freed_bytes: Option<u64>,
     /// Memoria comprometida del juego al suspender. QR-1 no la reduce.
     pub committed_bytes: Option<u64>,
@@ -425,6 +426,9 @@ pub struct Session {
     pub continuity: Option<Continuity>,
     #[serde(default)]
     pub continuity_at: Option<Timestamp>,
+    /// Aviso de QR-X sobre una sesión viva (última suspensión fallida, recuperación por revisar).
+    #[serde(default)]
+    pub fault: Option<crate::qrx::QrxFault>,
     pub checkpoint: Option<Checkpoint>,
     /// Perfil del emulador (QR-E), JSON propio del adaptador.
     #[serde(skip)]
@@ -469,6 +473,7 @@ impl Session {
             hidden_windows: Vec::new(),
             continuity: None,
             continuity_at: None,
+            fault: None,
             checkpoint: None,
             emu_json: None,
             pinned: false,

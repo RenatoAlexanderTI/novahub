@@ -28,11 +28,11 @@ async fn qr_state(e: &Arc<Engine>) -> Value {
     e.handle(Request::QuickResumeState).await.unwrap_or(Value::Null)
 }
 
-async fn session(e: &Arc<Engine>, game: &str) -> Value {
+pub(crate) async fn session(e: &Arc<Engine>, game: &str) -> Value {
     qr_state(e).await["sessions"].as_array().and_then(|a| a.iter().find(|s| s["game_id"] == game).cloned()).unwrap_or(Value::Null)
 }
 
-async fn wait_state(e: &Arc<Engine>, game: &str, state: &str, secs: u64) -> Value {
+pub(crate) async fn wait_state(e: &Arc<Engine>, game: &str, state: &str, secs: u64) -> Value {
     for _ in 0..secs * 5 {
         let s = session(e, game).await;
         if s["state"] == state {
@@ -45,18 +45,18 @@ async fn wait_state(e: &Arc<Engine>, game: &str, state: &str, secs: u64) -> Valu
 }
 
 /// PID del proceso principal (el último del árbol, orden hojas → raíz).
-fn pid_of(s: &Value) -> Option<u32> {
+pub(crate) fn pid_of(s: &Value) -> Option<u32> {
     s["processes"].as_array()?.last().and_then(|p| p["pid"].as_u64()).map(|v| v as u32)
 }
 
-fn kill(pid: u32) {
+pub(crate) fn kill(pid: u32) {
     #[cfg(windows)]
     let _ = std::process::Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).output();
     #[cfg(not(windows))]
     let _ = std::process::Command::new("kill").args(["-9", &pid.to_string()]).output();
 }
 
-fn resume_all(pid: u32) {
+pub(crate) fn resume_all(pid: u32) {
     let p = nova_restore::native_platform();
     // La reanudación exige la identidad completa (PID + creación).
     if let Some(info) = p.snapshot().into_iter().find(|x| x.pid == pid) {
@@ -138,9 +138,9 @@ pub async fn run(r: &mut Report) {
     let listed = qr_now["sessions"].as_array().is_some_and(|v| v.iter().any(|x| x["game_id"] == a.as_str() && x["state"] == "SUSPENDED"));
     r.check("LabAlpha sigue en Quick Resume de NOVA", listed, "");
     r.check(
-        "RAM residente liberada medida (no estimada)",
-        sa["resident_ram_freed_bytes"].is_u64(),
-        format!("liberada {} · comprometida {} · VRAM {}", sa["resident_ram_freed_bytes"], sa["committed_bytes"], sa["vram_bytes"]),
+        "Recién suspendido no se da por libre lo recortado",
+        sa["resident_ram_freed_bytes"].is_null(),
+        format!("recortada {} → {} · comprometida {}", sa["private_ws_before"], sa["private_ws_after"], sa["committed_bytes"]),
     );
     let before = beat(&beats[0], "main");
     tokio::time::sleep(Duration::from_millis(1500)).await;

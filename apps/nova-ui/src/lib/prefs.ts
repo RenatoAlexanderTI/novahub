@@ -4,7 +4,8 @@
 
 import { useSyncExternalStore } from "react";
 
-export type Accent = "nova" | "starlight" | "oiii" | "sodium";
+/** «nova» es el verde aurora de NOVA (antes rosa, que ahora es «rose»). */
+export type Accent = "nova" | "rose" | "starlight" | "oiii" | "sodium";
 export type Motion = "full" | "reduced" | "off";
 export type Density = "comfortable" | "compact";
 
@@ -37,10 +38,10 @@ export interface Prefs {
 /** Módulos de Inicio, en orden. Fijados y accesos personalizados llegarán cuando el agente los guarde. */
 export type HomeModule = "quick-resume" | "jump-back-in" | "favorites" | "shortcuts";
 export const HOME_MODULES: { id: HomeModule; label: string }[] = [
+  { id: "jump-back-in", label: "Seguir jugando" },
   { id: "quick-resume", label: "Quick Resume" },
-  { id: "jump-back-in", label: "Jump Back In" },
   { id: "favorites", label: "Favoritos" },
-  { id: "shortcuts", label: "Acceso rápido" },
+  { id: "shortcuts", label: "Tu equipo" },
 ];
 
 export const DEFAULT_PREFS: Prefs = {

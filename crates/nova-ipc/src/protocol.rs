@@ -187,6 +187,71 @@ pub enum Request {
         #[serde(default)]
         confirm: bool,
     },
+    // ---- QR-X
+    /// Lo que QR-X sabe de un juego: mecanismo, pruebas de hibernación, estados guardados y ajustes.
+    QrxGame {
+        game_id: String,
+    },
+    /// El usuario confirma lo que NOVA no puede comprobar tras hibernar: imagen, sonido y mando.
+    S4Confirm {
+        cycle_id: i64,
+        image: bool,
+        audio: bool,
+        input: bool,
+        #[serde(default)]
+        note: Option<String>,
+    },
+    /// Acepta cargar el estado de una sesión aunque el núcleo o el emulador hayan cambiado (después
+    /// de un `ENVIRONMENT_MISMATCH` con `can_accept`). No carga nada.
+    SessionAcceptEnvironment {
+        id: String,
+    },
+    /// Guarda un estado con nombre de un juego de emulador en marcha, sin cerrarlo.
+    StateSave {
+        session_id: String,
+        name: String,
+    },
+    /// Abre el juego con un estado guardado.
+    StateRestore {
+        id: String,
+        #[serde(default)]
+        accept_environment: bool,
+    },
+    StateRename {
+        id: String,
+        name: String,
+    },
+    /// Borra un estado guardado. Sin `confirm` devuelve `CONFIRM_STATE_DELETE`.
+    StateDelete {
+        id: String,
+        #[serde(default)]
+        confirm: bool,
+    },
+    /// Guardado automático de juegos de emulador: minutos entre guardados (`0` = desactivado).
+    QreSetAutosave {
+        minutes: u32,
+    },
+    /// Laboratorio de VRAM (experimental): permisos, tarjeta, experimento en curso y último informe.
+    GpuLabState,
+    /// `mode`: `DISABLED` (de fábrica), `PASSIVE` o `CONTROLLED`. `real_games` permite además
+    /// observar juegos suspendidos bajo presión.
+    GpuLabSetPolicy {
+        mode: String,
+        #[serde(default)]
+        real_games: bool,
+    },
+    /// Empieza un experimento. Sin `session_id` usa el juego de prueba del laboratorio.
+    /// `CONTROLLED` exige `confirm`. `full_vram` pide más VRAM de la que hay libre.
+    GpuLabRun {
+        mode: String,
+        #[serde(default)]
+        session_id: Option<String>,
+        #[serde(default)]
+        full_vram: bool,
+        #[serde(default)]
+        confirm: bool,
+    },
+    GpuLabCancel,
     /// Estado de las bibliotecas de las cuentas (Steam, Epic): conexión y última sincronización.
     LibraryAccounts,
     /// Sincroniza la biblioteca de las cuentas (y vuelve a escanear lo instalado). `force`: ignora
@@ -281,6 +346,12 @@ pub enum Event {
     PowerChanged {
         phase: String,
     },
+    /// Cambiaron los estados guardados o las pruebas de hibernación de un juego.
+    QrxChanged {
+        game_id: String,
+    },
+    /// Cambió el laboratorio de VRAM: permisos, progreso o resultado.
+    GpuLabChanged,
     /// Cambió el volumen del sistema desde NOVA (la UI muestra el OSD).
     VolumeChanged {
         level: f32,
@@ -332,6 +403,56 @@ mod tests {
         assert_eq!(unit, ClientFrame::Request { id: 1, request: Request::LibraryScan });
         let ev = ServerFrame::Event { event: Event::LibraryChanged };
         assert_eq!(serde_json::to_string(&ev).unwrap(), r#"{"type":"event","event":{"kind":"library_changed"}}"#);
+    }
+
+    /// Nombres que acepta un enum etiquetado de serde, leídos de su propio mensaje de error.
+    fn variants<T: serde::de::DeserializeOwned>(probe: &str) -> Vec<String> {
+        let e = serde_json::from_str::<T>(probe).err().expect("la sonda no existe en el protocolo").to_string();
+        e.split('`').skip(1).step_by(2).skip(1).map(str::to_string).collect()
+    }
+
+    fn ui_sources(dir: &std::path::Path, out: &mut String) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                ui_sources(&path, out);
+            } else if path.extension().is_some_and(|x| x == "ts" || x == "tsx") {
+                out.push_str(&std::fs::read_to_string(&path).unwrap());
+            }
+        }
+    }
+
+    /// Valores de `key: "valor"` en el TypeScript de la interfaz.
+    fn literals(src: &str, key: &str) -> std::collections::BTreeSet<String> {
+        src.split(&format!("{key}: \"")).skip(1).filter_map(|r| r.split('"').next()).map(str::to_string).collect()
+    }
+
+    /// Contrato interfaz ↔ agente: cada método que la interfaz pide y cada evento que declara
+    /// existen en este protocolo. Sin esto, un nombre mal escrito solo falla al pulsar el botón.
+    #[test]
+    fn the_ui_only_uses_methods_and_events_that_exist() {
+        let ui = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/nova-ui/src");
+        let mut src = String::new();
+        ui_sources(&ui, &mut src);
+        let methods = variants::<Request>(r#"{"method":"__sonda"}"#);
+        // En mayúsculas solo está el «POST» del puente de desarrollo.
+        let used: Vec<_> = literals(&src, "method").into_iter().filter(|m| m.starts_with(|c: char| c.is_ascii_lowercase())).collect();
+        assert!(used.len() > 40, "no se leyó la interfaz: {used:?}");
+        let missing: Vec<_> = used.iter().filter(|m| !methods.contains(m)).collect();
+        assert!(missing.is_empty(), "métodos que el agente no conoce: {missing:?}");
+
+        let types = std::fs::read_to_string(ui.join("lib/types.ts")).unwrap();
+        let from = types
+            .find("export type AgentEventPayload")
+            .or_else(|| types.find("| { kind: \"library_changed\""))
+            .expect("los eventos del agente en types.ts");
+        let decl = &types[from..];
+        let decl = &decl[..decl.find(";\n").or_else(|| decl.find(";\r\n")).unwrap_or(decl.len())];
+        let events = variants::<Event>(r#"{"kind":"__sonda"}"#);
+        let declared = literals(decl, "kind");
+        assert!(!declared.is_empty());
+        let missing: Vec<_> = declared.iter().filter(|k| !events.contains(k)).collect();
+        assert!(missing.is_empty(), "eventos que el agente no emite: {missing:?}");
     }
 
     #[test]

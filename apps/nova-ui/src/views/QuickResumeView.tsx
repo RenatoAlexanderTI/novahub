@@ -1,23 +1,26 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronDown, Gauge, HardDrive, History, Layers, Lock, MemoryStick, OctagonX, Pause, Play, RotateCcw, Snowflake, Trash2, X } from "lucide-react";
+import { ChevronDown, HardDrive, Info, Layers, Lock, MemoryStick } from "lucide-react";
 
 import { Cover } from "../components/Cover";
 import { HibernateButton, useHibernateSupport } from "../components/HibernateButton";
 import { SessionChip } from "../components/SessionChip";
 import { ResourceDetails, SessionFigures } from "../components/SessionResources";
-import { GameCard } from "../components/game/GameCard";
-import { GameCarousel } from "../components/game/GameCarousel";
+import { WideArt } from "../components/game/GameCard";
+import { SessionCard, sessionWhen } from "../components/game/SessionCard";
+import { HibernationPanel } from "../components/qrx/HibernationPanel";
+import { SessionMechanism, SessionNotes, SurvivalList } from "../components/qrx/Mechanism";
+import { SavedStates } from "../components/qrx/SavedStates";
+import { SessionActions } from "../components/qrx/SessionActions";
 import { Button } from "../components/ui/Button";
-import { EmptyState } from "../components/ui/EmptyState";
+import { EmptyState, LoadingState } from "../components/ui/EmptyState";
 import { MetricCard, type MetricTone } from "../components/ui/MetricCard";
-import { Modal } from "../components/ui/Modal";
 import { NavZone, focusable } from "../nav";
 import { anticheatOf, bytes, relative } from "../lib/format";
-import { BUSY, STAGE_LABEL, TIER_LABEL, VISIBLE_LABEL, continuityNote, persistenceNote, visibleState } from "../lib/sessions";
-import { play } from "../lib/sound";
-import { request, shell } from "../lib/transport";
-import type { Capacity, Session, SessionEvent } from "../lib/types";
-import { primaryOf, useGameActions } from "../state/actions";
+import { ramHeld, useQrxGame } from "../lib/qrx";
+import { STAGE_LABEL, visibleState } from "../lib/sessions";
+import { shell } from "../lib/transport";
+import type { Capacity, Game, Session } from "../lib/types";
+import { useGameActions } from "../state/actions";
 import { useStore } from "../state/store";
 
 const CAPACITY: Record<Capacity, { label: string; tone: MetricTone }> = {
@@ -41,51 +44,32 @@ function split(b: number): [string, string] {
 }
 
 /**
- * Quick Resume: las sesiones que puedes recuperar (ADR-0001). Todo viene del motor de sesiones
- * de NOVA Agent; las cifras de memoria son mediciones y lo no medido se dice.
+ * Quick Resume: las sesiones que puedes recuperar (ADR-0001) y, a la derecha, todo lo que NOVA sabe
+ * de la elegida. Los datos vienen del motor QR-X; las cifras son mediciones y lo no medido se dice.
  */
 export function QuickResumeView() {
-  const { games, qr, navigate, run, notify, refreshQr, setConfirm } = useStore();
+  const { games, qr, navigate, refreshQr, setAmbient } = useStore();
   const actions = useGameActions();
   const hibernate = useHibernateSupport();
   const [selId, setSelId] = useState<string | null>(null);
   const [memOpen, setMemOpen] = useState(false);
-  const [history, setHistory] = useState<{ s: Session; ev: SessionEvent[] } | null>(null);
   const blocked = useMemo(() => games.filter((g) => anticheatOf(g).length > 0), [games]);
   const byId = useMemo(() => new Map(games.map((g) => [g.id, g])), [games]);
   const sessions = useMemo(() => (qr?.sessions ?? []).filter((s) => s.state !== "ENDED"), [qr]);
   const sel = sessions.find((s) => s.id === selId) ?? sessions[0] ?? null;
+  const selGame = sel?.game_id ? byId.get(sel.game_id) ?? null : null;
   const mem = qr?.memory;
 
   useEffect(() => {
     refreshQr();
   }, [refreshQr]);
-
-  const showHistory = async (s: Session) => {
-    play("panel");
-    const ev = await run(() => request<SessionEvent[]>({ method: "session_events", params: { id: s.id } }));
-    if (ev) setHistory({ s, ev });
-  };
-  const discard = (s: Session) =>
-    setConfirm({
-      title: "¿Descartar la sesión?",
-      body: s.checkpoint ? "Se borrará el estado guardado en disco. No se podrá recuperar." : "La sesión desaparecerá de Quick Resume.",
-      accept: "Descartar",
-      danger: true,
-      run: async () => {
-        await run(() => request({ method: "session_discard", params: { id: s.id, confirm: true } }));
-        play("qr-closed");
-        notify("Sesión descartada.", "ok");
-        refreshQr();
-      },
-    });
-  const cancelWait = async () => {
-    await run(() => request({ method: "qr_cancel" }));
-    notify("NOVA deja de esperar. El juego sigue como esté.", "info");
-    refreshQr();
-  };
+  useEffect(() => {
+    setAmbient(selGame);
+  }, [selGame, setAmbient]);
 
   const ramUsed = mem?.ram_total_bytes != null && mem.ram_available_bytes != null ? mem.ram_total_bytes - mem.ram_available_bytes : null;
+  const heldBySuspended = (qr?.sessions ?? []).filter((x) => x.state === "SUSPENDED").map(ramHeld);
+  const ramSuspended = heldBySuspended.every((x) => x != null) ? heldBySuspended.reduce<number>((a, x) => a + x!, 0) : null;
   const ramRatio = ramUsed != null && mem?.ram_total_bytes ? ramUsed / mem.ram_total_bytes : null;
   const commitRatio = mem?.commit_used_bytes != null && mem.commit_limit_bytes ? mem.commit_used_bytes / mem.commit_limit_bytes : null;
   const ratioTone = (r: number | null): MetricTone => (r == null ? "unknown" : r > 0.9 ? "bad" : r > 0.78 ? "warn" : "neutral");
@@ -107,258 +91,192 @@ export function QuickResumeView() {
         </NavZone>
       </header>
 
-      <section className="metrics" aria-label="Memoria del sistema">
-        <MetricCard icon={<MemoryStick />} title="RAM en uso" value={ramUsed != null ? ramV : null} unit={ramU} ratio={ramRatio} tone={ratioTone(ramRatio)} detail={mem?.ram_total_bytes ? `de ${bytes(mem.ram_total_bytes)} · ${Math.round((ramRatio ?? 0) * 100)} %` : undefined} />
-        <MetricCard
-          icon={<Gauge />}
-          title="Memoria comprometida"
-          value={mem?.commit_used_bytes != null ? comV : null}
-          unit={comU}
-          ratio={commitRatio}
-          tone={ratioTone(commitRatio)}
-          detail={mem?.commit_limit_bytes ? `de ${bytes(mem.commit_limit_bytes)} de límite` : "límite no medible"}
-        />
-        <MetricCard title="Presión de memoria" value={pressure.tone === "unknown" ? null : pressure.label} tone={pressure.tone} detail={pressure.tone === "unknown" ? "El agente no la pudo medir" : "Según Windows y la reserva de NOVA"} />
-        <MetricCard
-          icon={<Snowflake />}
-          title="Sesiones suspendidas"
-          value={String(qr?.native_suspended ?? 0)}
-          unit={qr?.max_native_suspended != null ? `de ${qr.max_native_suspended}` : undefined}
-          ratio={qr?.max_native_suspended ? (qr.native_suspended ?? 0) / qr.max_native_suspended : null}
-          detail={qr?.policy.mode === "MANUAL" ? "Límite manual" : "Límite automático según recursos"}
-        />
-        <MetricCard
-          title="Otro juego más"
-          value={cap.tone === "unknown" ? null : qr?.capacity?.headroom != null ? headV : cap.label}
-          unit={qr?.capacity?.headroom != null && cap.tone !== "unknown" ? headU : undefined}
-          tone={cap.tone}
-          ratio={qr?.capacity?.headroom != null && qr.capacity.need ? qr.capacity.headroom / Math.max(qr.capacity.headroom, qr.capacity.need) : null}
-          detail={qr?.capacity ? (qr.capacity.headroom != null ? `${cap.label} · hacen falta ${bytes(qr.capacity.need)}` : "Margen no medido") : "Sin datos del agente"}
-        />
-      </section>
-
-      <NavZone id="qr-memnote" axis="x" className={`memnote${memOpen ? " is-open" : ""}`}>
-        <button type="button" className="memnote__toggle" aria-expanded={memOpen} onClick={() => setMemOpen((v) => !v)} {...focusable("item", "qr:memnote")}>
-          <ChevronDown size={17} aria-hidden /> Cómo se calcula
-        </button>
-        {memOpen && (
-          <p className="memnote__text">
-            {qr && qr.native_suspended > 0 && (
-              <>
-                Los juegos suspendidos retienen {bytes(qr.suspended_totals.commit)} de memoria comprometida
-                {qr.suspended_totals.vram_dedicated != null && <> y {bytes(qr.suspended_totals.vram_dedicated)} de VRAM</>}
-                {qr.suspended_totals.working_set != null && <>; en RAM física ocupan {bytes(qr.suspended_totals.working_set)}</>}.{" "}
-              </>
-            )}
-            {qr?.capacity?.reasons[0] && <>{qr.capacity.reasons[0]} </>}
-            {mem?.gpu_dedicated_used_bytes != null ? <>VRAM dedicada en uso (todos los procesos): {bytes(mem.gpu_dedicated_used_bytes)}.</> : <>VRAM: no medible en este sistema.</>}
-          </p>
-        )}
-      </NavZone>
-
-      {sessions.length === 0 ? (
-        <EmptyState title="No hay sesiones">Abre un juego desde NOVA y, cuando cambies a otro con el Switcher, quedará aquí listo para volver sin reiniciarlo.</EmptyState>
-      ) : (
-        <>
-          <div className="qrv__sessions">
-            <GameCarousel id="qr-strip" title="Sesiones" count={sessions.length} variant="wide">
-              {sessions.map((s) => {
-                const g = s.game_id ? byId.get(s.game_id) ?? null : null;
-                const meta = s.state === "SUSPENDED" || s.state === "SAVED" ? `Suspendido ${relative(s.captured_at).toLowerCase()}` : s.active ? "En primer plano" : TIER_LABEL[s.tier];
-                return <GameCard key={s.id} variant="wide" game={g} session={s} name={s.game_name} meta={meta} platform focusKey={`qrs:${s.id}`} onFocus={() => setSelId(s.id)} onActivate={() => actions.primary(g, s)} />;
-              })}
-            </GameCarousel>
-          </div>
-          {sel && <SessionPanel s={sel} onHistory={showHistory} onDiscard={discard} onCancelWait={cancelWait} onDetails={(id) => navigate({ name: "game", id })} />}
-        </>
-      )}
-
-      <section className="tiers" aria-label="Cómo funciona">
-        <article className="tier">
-          <MemoryStick size={22} className="tier__icon" />
-          <h2 className="tier__title">Juegos nativos · En memoria</h2>
-          <ul className="tier__facts">
-            <li>El juego se congela; con la suspensión profunda NOVA pide a Windows que recorte su RAM residente.</li>
-            <li>
-              La memoria comprometida <strong>no</strong> baja y la VRAM <strong>sigue retenida</strong>.
-            </li>
-            <li>Se pierde al reiniciar Windows, al cerrar el juego o si su proceso termina.</li>
-          </ul>
-        </article>
-        <article className="tier">
-          <HardDrive size={22} className="tier__icon" />
-          <h2 className="tier__title">Emuladores · Guardada en disco</h2>
-          <ul className="tier__facts">
-            <li>Usa los save states del propio emulador: RetroArch (comandos de red) y PCSX2 (PINE).</li>
-            <li>El emulador se cierra: libera RAM y VRAM. Sobrevive a reinicios.</li>
-            <li>Antes de cargar, NOVA comprueba la huella del archivo; si cambió, no lo carga.</li>
-          </ul>
-        </article>
-      </section>
-
-      {blocked.length > 0 && (
-        <section className="blocked" aria-label="Juegos no compatibles">
-          <h2 className="carousel__title blocked__title">
-            <Lock size={16} /> No compatibles por anticheat <span className="carousel__count num">{blocked.length}</span>
-          </h2>
-          <NavZone id="qr-blocked" axis="grid" as="ul" className="blocked__list">
-            {blocked.map((g) => (
-              <li key={g.id}>
-                <button type="button" className="blocked__item" onClick={() => navigate({ name: "game", id: g.id })} {...focusable("item", `blk:${g.id}`)}>
-                  <Cover game={g} className="blocked__thumb" />
-                  <span className="blocked__name">{g.name}</span>
-                  <span className="blocked__why">{anticheatOf(g).join(", ")}</span>
-                </button>
-              </li>
-            ))}
-          </NavZone>
-        </section>
-      )}
-
-      {history && (
-        <Modal
-          title={`Historial · ${history.s.game_name}`}
-          onClose={() => setHistory(null)}
-          width={640}
-          footer={
-            <Button onClick={() => setHistory(null)} autoFocus focusKey="history:close">
-              Cerrar
-            </Button>
-          }
-        >
-          {history.ev.length === 0 ? (
-            <p className="muted">Sin eventos registrados.</p>
+      <div className={sel ? "split" : undefined}>
+        <div className="split__main">
+          {!qr ? (
+            <LoadingState kind="wide" count={2} />
+          ) : sessions.length === 0 ? (
+            <EmptyState
+              title="No hay juegos en pausa"
+              actions={
+                <NavZone id="qr-empty" axis="x" className="empty__actions">
+                  <Button size="sm" onClick={() => navigate({ name: "library" })} focusKey="qr-empty:library" autoFocus>
+                    Elegir un juego
+                  </Button>
+                </NavZone>
+              }
+            >Abre un juego desde NOVA y cambia a otro con el Switcher: quedará aquí, listo para volver sin reiniciarlo.</EmptyState>
           ) : (
-            <ol className="timeline">
-              {history.ev.map((e, i) => (
-                <li key={i}>
-                  <time className="num">{new Date(e.at * 1000).toLocaleString("es")}</time>
-                  <span>
-                    {e.to_state ? VISIBLE_LABEL[visibleState({ state: e.to_state, tier: history.s.tier })] : "Nota"}
-                    {e.detail ? ` — ${e.detail}` : ""}
-                  </span>
-                </li>
-              ))}
-            </ol>
+            <NavZone id="qr-grid" axis="grid" className="sgrid" aria-label="Sesiones">
+              {sessions.map((s, i) => {
+                const g = s.game_id ? byId.get(s.game_id) ?? null : null;
+                return (
+                  <SessionCard
+                    key={s.id}
+                    session={s}
+                    game={g}
+                    selected={s.id === sel?.id}
+                    autoFocus={i === 0}
+                    focusKey={`qrs:${s.id}`}
+                    onFocus={() => setSelId(s.id)}
+                    onActivate={() => actions.primary(g, s)}
+                  />
+                );
+              })}
+            </NavZone>
           )}
-        </Modal>
-      )}
+
+          <section className="metrics" aria-label="Memoria del sistema">
+            <MetricCard title="RAM en uso" value={ramUsed != null ? ramV : null} unit={ramU} ratio={ramRatio} tone={ratioTone(ramRatio)} detail={mem?.ram_total_bytes ? `${Math.round((ramRatio ?? 0) * 100)} % de ${bytes(mem.ram_total_bytes)}` : undefined} />
+            <MetricCard
+              title="Memoria comprometida"
+              value={mem?.commit_used_bytes != null ? comV : null}
+              unit={comU}
+              ratio={commitRatio}
+              tone={ratioTone(commitRatio)}
+              detail={mem?.commit_limit_bytes ? `de ${bytes(mem.commit_limit_bytes)} de límite` : "Límite no medible"}
+            />
+            <MetricCard title="Presión de memoria" value={pressure.tone === "unknown" ? null : pressure.label} tone={pressure.tone} detail={pressure.tone === "unknown" ? "El agente no la pudo medir" : "Según Windows y la reserva de NOVA"} />
+            <MetricCard
+              title="En memoria"
+              value={String(qr?.native_suspended ?? 0)}
+              unit={qr?.max_native_suspended != null ? `de ${qr.max_native_suspended}` : undefined}
+              ratio={qr?.max_native_suspended ? (qr.native_suspended ?? 0) / qr.max_native_suspended : null}
+              detail={qr?.policy.mode === "MANUAL" ? "Límite manual" : "Límite automático según recursos"}
+            />
+            <MetricCard
+              title="Margen para otro juego"
+              value={cap.tone === "unknown" ? null : qr?.capacity?.headroom != null ? headV : cap.label}
+              unit={qr?.capacity?.headroom != null && cap.tone !== "unknown" ? headU : undefined}
+              tone={cap.tone}
+              ratio={qr?.capacity?.headroom != null && qr.capacity.need ? qr.capacity.headroom / Math.max(qr.capacity.headroom, qr.capacity.need) : null}
+              detail={qr?.capacity ? (qr.capacity.headroom != null ? `${cap.label}; hacen falta ${bytes(qr.capacity.need)}` : "Margen no medido") : "Sin datos del agente"}
+            />
+          </section>
+
+          <NavZone id="qr-memnote" axis="x" className={`memnote${memOpen ? " is-open" : ""}`}>
+            <button type="button" className="memnote__toggle" aria-expanded={memOpen} onClick={() => setMemOpen((v) => !v)} {...focusable("item", "qr:memnote")}>
+              <ChevronDown size={17} aria-hidden /> Cómo se calcula
+            </button>
+            {memOpen && (
+              <p className="memnote__text">
+                {qr && qr.native_suspended > 0 && (
+                  <>
+                    Los juegos suspendidos retienen {bytes(qr.suspended_totals.commit)} de memoria comprometida
+                    {qr.suspended_totals.vram_dedicated != null && <> y {bytes(qr.suspended_totals.vram_dedicated)} de VRAM</>}
+                    {ramSuspended != null && <>; en RAM física ocupan {bytes(ramSuspended)}, contando lo que Windows guarda comprimido</>}.{" "}
+                  </>
+                )}
+                {qr?.capacity?.reasons[0] && <>{qr.capacity.reasons[0]} </>}
+                {mem?.gpu_dedicated_used_bytes != null ? <>VRAM dedicada en uso (todos los procesos): {bytes(mem.gpu_dedicated_used_bytes)}.</> : <>VRAM: no medible en este sistema.</>}
+              </p>
+            )}
+          </NavZone>
+
+          <section className="tiers" aria-label="Cómo se conserva cada juego">
+            <article className="tier tier--mem">
+              <h2 className="tier__title">
+                <MemoryStick aria-hidden /> Juegos de Windows: en memoria
+              </h2>
+              <p>El juego se congela en la RAM y vuelve al instante. Retiene su memoria y su VRAM mientras espera.</p>
+              <SurvivalList survives={["SWITCH", "SLEEP", "HIBERNATE"]} />
+            </article>
+            <article className="tier tier--disk">
+              <h2 className="tier__title">
+                <HardDrive aria-hidden /> Emuladores: guardado en disco
+              </h2>
+              <p>RetroArch y PCSX2 guardan la partida en un archivo. NOVA lo comprueba y cierra el emulador, así que no ocupa memoria.</p>
+              <SurvivalList survives={["SWITCH", "SLEEP", "HIBERNATE", "SHUTDOWN", "REBOOT"]} />
+            </article>
+          </section>
+
+          {blocked.length > 0 && (
+            <section className="blocked" aria-label="Juegos no compatibles">
+              <h2 className="carousel__title blocked__title">
+                <Lock size={16} aria-hidden /> Sin Quick Resume por su anticheat <span className="carousel__count num">{blocked.length}</span>
+              </h2>
+              <NavZone id="qr-blocked" axis="grid" as="ul" className="blocked__list">
+                {blocked.map((g) => (
+                  <li key={g.id}>
+                    <button type="button" className="blocked__item" onClick={() => navigate({ name: "game", id: g.id })} {...focusable("item", `blk:${g.id}`)}>
+                      <Cover game={g} className="blocked__thumb" />
+                      <span className="blocked__name">{g.name}</span>
+                      <span className="blocked__why">{anticheatOf(g).join(", ")}</span>
+                    </button>
+                  </li>
+                ))}
+              </NavZone>
+            </section>
+          )}
+        </div>
+        {sel && <SessionInspector key={sel.id} s={sel} game={selGame} />}
+      </div>
     </div>
   );
 }
 
-function SessionPanel({
-  s,
-  onHistory,
-  onDiscard,
-  onCancelWait,
-  onDetails,
-}: {
-  s: Session;
-  onHistory: (s: Session) => void;
-  onDiscard: (s: Session) => void;
-  onCancelWait: () => void;
-  onDetails: (gameId: string) => void;
-}) {
-  const { games, run, notify } = useStore();
-  const actions = useGameActions();
-  const g = s.game_id ? games.find((x) => x.id === s.game_id) ?? null : null;
-  const vs = visibleState(s);
-  const busy = BUSY.includes(s.state);
-  const p = primaryOf(g, s);
-  const has = (a: string) => s.actions.includes(a as never);
+/** Todo sobre la sesión elegida: qué es, qué aguanta, qué se puede hacer, estados y pruebas. */
+function SessionInspector({ s, game }: { s: Session; game: Game | null }) {
+  const { navigate } = useStore();
+  const { data, error, reload } = useQrxGame(s.game_id, `${s.id}:${s.state}`);
   const live = s.state === "SUSPENDED" || s.state === "RUNNING" || s.state === "SAVED" || s.state === "CLOSING";
   return (
-    <section className="spanel" aria-label={`Sesión de ${s.game_name}`} aria-live="polite" key={s.id}>
-      <header className="spanel__head">
-        <div className="spanel__id">
-          <h2 className="spanel__name">{s.game_name}</h2>
-          <p className="spanel__state">
-            <SessionChip state={vs} />
-            <span>
-              {s.tier === "QRE" ? <HardDrive size={15} /> : <MemoryStick size={15} />} {TIER_LABEL[s.tier]}
-              {s.emulator ? ` · ${s.emulator}` : ""}
-            </span>
-            {s.active && <span className="spanel__active">En primer plano</span>}
+    <aside className="inspector" aria-label={`Sesión de ${s.game_name}`}>
+      <div className="inspector__art">
+        <WideArt game={game} name={s.game_name} />
+      </div>
+      <div className="inspector__body">
+        <header className="inspector__head">
+          <h2 className="inspector__name">{s.game_name}</h2>
+          <p className="inspector__state">
+            <SessionChip state={visibleState(s)} />
+            <SessionMechanism s={s} />
           </p>
-          <p className="spanel__when">
-            Iniciado {relative(s.launched_at).toLowerCase()}
-            {s.captured_at && s.state === "SUSPENDED" && <> · suspendido {relative(s.captured_at).toLowerCase()}</>}
-            {s.last_resumed_at && <> · última reanudación {relative(s.last_resumed_at).toLowerCase()}</>}
-            {s.resume_stage && s.state === "RUNNING" && s.resume_stage !== "FOREGROUND_CONFIRMED" && <> · {STAGE_LABEL[s.resume_stage]}</>}
+          <p className="inspector__when num">
+            {sessionWhen(s)}
+            {s.emulator && ` con ${s.emulator}`}
+            {s.state === "SUSPENDED" && s.last_resumed_at && `. Última reanudación ${relative(s.last_resumed_at).toLowerCase()}`}
+            {s.resume_stage && s.state === "RUNNING" && s.resume_stage !== "FOREGROUND_CONFIRMED" && `. ${STAGE_LABEL[s.resume_stage]}`}
           </p>
-          <p className="spanel__persist">{persistenceNote(s)}</p>
-          {continuityNote(s) && <p className="spanel__persist">{continuityNote(s)}</p>}
-          {s.state === "SUSPENDED" && (s.hidden_windows?.length ?? 0) > 0 && (
-            <p className="spanel__persist">
-              Oculto de Alt+Tab y de la barra de tareas · {s.hidden_windows!.length} {s.hidden_windows!.length === 1 ? "ventana" : "ventanas"}
-            </p>
+        </header>
+
+        <SessionActions s={s} game={game} zone="qr-actions">
+          {game && (
+            <Button variant="quiet" icon={<Info size={17} />} onClick={() => navigate({ name: "game", id: game.id })} focusKey="qr-actions:game">
+              Ficha del juego
+            </Button>
           )}
-          {(s.recover_note || s.detail) && <p className="spanel__note">{s.recover_note ?? s.detail}</p>}
-          {!s.game_installed && s.state !== "RUNNING" && <p className="spanel__note">El juego ya no está instalado o no está en la biblioteca.</p>}
-        </div>
-      </header>
+        </SessionActions>
 
-      <NavZone id="qr-actions" axis="x" className="spanel__actions">
-        {(p.kind === "resume" || p.kind === "focus") && (
-          <Button variant="star" size="lg" icon={<Play size={18} fill="currentColor" />} onClick={() => actions.primary(g, s)} disabled={busy} focusKey="qra:primary">
-            {p.label}
-          </Button>
+        {s.qrx && s.qrx.survives.length > 0 && (
+          <section className="block">
+            <h3 className="block__title">Qué aguanta ahora</h3>
+            <SurvivalList survives={s.qrx.survives} />
+          </section>
         )}
-        {has("suspend") && (
-          <Button size="lg" icon={<Pause size={17} />} onClick={() => actions.suspend(s)} disabled={busy} focusKey="qra:suspend">
-            Suspender
-          </Button>
-        )}
-        {has("close") && (
-          <Button size="lg" icon={<X size={17} />} onClick={() => actions.close(s)} disabled={busy} focusKey="qra:close">
-            Cerrar juego
-          </Button>
-        )}
-        {has("cancel_wait") && (
-          <Button size="lg" onClick={onCancelWait} focusKey="qra:cancel">
-            Dejar de esperar
-          </Button>
-        )}
-        {has("force_close") && (s.state === "CLOSING" || s.state === "RUNNING" || s.state === "FAILED" || s.state === "SUSPENDED") && (
-          <Button variant="quiet" icon={<OctagonX size={17} />} onClick={() => actions.forceClose(s)} focusKey="qra:force">
-            Forzar cierre
-          </Button>
-        )}
-        {has("discard") && (
-          <Button variant="quiet" icon={<Trash2 size={17} />} onClick={() => onDiscard(s)} disabled={busy} focusKey="qra:discard">
-            Descartar
-          </Button>
-        )}
-        <Button variant="quiet" icon={<History size={17} />} onClick={() => onHistory(s)} focusKey="qra:history">
-          Historial
-        </Button>
-        {s.game_id && g && (
-          <Button variant="quiet" onClick={() => onDetails(s.game_id!)} focusKey="qra:game">
-            Ficha del juego
-          </Button>
-        )}
-        {s.tier === "QR0" && s.game_id && (
-          <Button
-            variant="quiet"
-            icon={<RotateCcw size={16} />}
-            onClick={async () => {
-              await run(() => request({ method: "qr_reset_game_compat", params: { game_id: s.game_id! } }));
-              notify("Se volverá a evaluar la compatibilidad la próxima vez que abras el juego.", "info");
-            }}
-            focusKey="qra:reeval"
-          >
-            Volver a evaluar
-          </Button>
-        )}
-      </NavZone>
+        <SessionNotes s={s} />
 
-      {live && <SessionFigures s={s} />}
-      {(s.state === "SUSPENDED" || s.state === "RUNNING") && (
-        <NavZone id="qr-tech" axis="y">
-          <ResourceDetails s={s} />
-        </NavZone>
-      )}
-    </section>
+        {error && <p className="snotes__text snotes__text--bad">No se pudieron leer los datos de continuidad: {error}</p>}
+        {data && data.tier === "QRE" && game && (
+          <section className="block" data-nav-zone="qr-states">
+            <h3 className="block__title">Estados guardados</h3>
+            <SavedStates game={game} session={s} data={data} reload={reload} />
+          </section>
+        )}
+        {data && data.tier === "QR1" && (
+          <section className="block" data-nav-zone="qr-s4">
+            <h3 className="block__title">Prueba de hibernación</h3>
+            <HibernationPanel data={data} reload={reload} />
+          </section>
+        )}
+
+        {live && <SessionFigures s={s} />}
+        {(s.state === "SUSPENDED" || s.state === "RUNNING") && (
+          <NavZone id="qr-tech" axis="y">
+            <ResourceDetails s={s} />
+          </NavZone>
+        )}
+      </div>
+    </aside>
   );
 }

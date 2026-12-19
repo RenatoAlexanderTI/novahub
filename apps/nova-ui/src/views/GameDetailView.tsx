@@ -1,17 +1,24 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, Download, EyeOff, FolderOpen, History, Lock, OctagonX, Pause, Pencil, Play, RotateCcw, Star, Trash2, X } from "lucide-react";
-import { focusable } from "../nav";
+import { ArrowLeft, Download, EyeOff, FolderOpen, Lock, Pencil, Play, RotateCcw, Star, Trash2 } from "lucide-react";
+import { NavZone, focusable } from "../nav";
 
 import { Cover } from "../components/Cover";
-import { QrCompatPanel } from "../components/QrCompatPanel";
 import { Dialog } from "../components/Dialog";
+import { QrCompatPanel } from "../components/QrCompatPanel";
 import { ResourceDetails, SessionFigures } from "../components/SessionResources";
 import { SourceBadge } from "../components/SourceBadge";
+import { sessionWhen } from "../components/game/SessionCard";
+import { HibernationPanel } from "../components/qrx/HibernationPanel";
+import { SessionMechanism, SessionNotes, SurvivalList } from "../components/qrx/Mechanism";
+import { SavedStates } from "../components/qrx/SavedStates";
+import { SessionActions } from "../components/qrx/SessionActions";
+import { Button } from "../components/ui/Button";
 import { OWNERSHIP_LABEL, anticheatOf, originText, ownerShort, artVersion, bytes, hasArt, installText, launchSummary, relative } from "../lib/format";
-import { STAGE_LABEL, TIER_LABEL, VISIBLE_LABEL, persistenceNote, visibleState } from "../lib/sessions";
+import { useQrxGame } from "../lib/qrx";
+import { STAGE_LABEL, VISIBLE_LABEL, visibleState } from "../lib/sessions";
 import { play } from "../lib/sound";
 import { artUrl, request } from "../lib/transport";
-import type { Game, SessionEvent } from "../lib/types";
+import type { Game } from "../lib/types";
 import { primaryOf, sessionOf, useGameActions } from "../state/actions";
 import { useStore } from "../state/store";
 import { GameFormDialog } from "./GameFormDialog";
@@ -52,7 +59,7 @@ export function GameDetailView({ id }: { id: string }) {
   const session = sessionOf(qr?.sessions, game?.id);
   const [editing, setEditing] = useState(false);
   const [confirming, setConfirming] = useState(false);
-  const [history, setHistory] = useState<SessionEvent[] | null>(null);
+  const qrx = useQrxGame(game?.id, session ? `${session.id}:${session.state}` : "none");
 
   useEffect(() => {
     if (game) setAmbient(game);
@@ -74,7 +81,6 @@ export function GameDetailView({ id }: { id: string }) {
   const isCustom = game.source === "CUSTOM";
   const logo = hasArt(game, "LOGO");
   const p = primaryOf(game, session);
-  const can = (a: string) => session?.actions.includes(a as never) ?? false;
 
   const toggleFav = async () => {
     play("select");
@@ -89,15 +95,9 @@ export function GameDetailView({ id }: { id: string }) {
       back();
     }
   };
-  const showHistory = async () => {
-    if (!session) return;
-    play("panel");
-    const ev = await run(() => request<SessionEvent[]>({ method: "session_events", params: { id: session.id } }));
-    if (ev) setHistory(ev);
-  };
   const resetCompat = async () => {
-    await run(() => request({ method: "qr_reset_game_compat", params: { game_id: game.id } }));
-    notify("Se volverá a evaluar la compatibilidad la próxima vez que abras el juego.", "info");
+    const r = await run(() => request({ method: "qr_reset_game_compat", params: { game_id: game.id } }));
+    if (r !== undefined) notify("Se volverá a evaluar la compatibilidad la próxima vez que abras el juego.", "info");
   };
 
   return (
@@ -127,10 +127,11 @@ export function GameDetailView({ id }: { id: string }) {
             <h1 className="detail__title">{game.name}</h1>
           )}
           <p className="detail__line">
+            <span className={`hero__state hero__state--${session ? visibleState(session) : installed ? "closed" : "absent"}`}>{session ? VISIBLE_LABEL[visibleState(session)] : installText(game)}</span>
+            {session && <SessionMechanism s={session} />}
+            {game.last_played_at && <span className="hero__detail">Jugado {relative(game.last_played_at).toLowerCase()}</span>}
+            {game.hidden && <span className="hero__detail">Oculto</span>}
             <SourceBadge source={game.display_source} size="md" />
-            <span>{session ? VISIBLE_LABEL[visibleState(session)] : installText(game)}</span>
-            {game.last_played_at && <span>Jugado {relative(game.last_played_at).toLowerCase()}</span>}
-            {game.hidden && <span>Oculto</span>}
           </p>
 
           {(game.install_state === "INSTALLING" || game.install_state === "UPDATING") && (
@@ -143,38 +144,30 @@ export function GameDetailView({ id }: { id: string }) {
             </div>
           )}
 
-          <div className="detail__actions" data-nav-zone="detail-actions" data-nav-axis="x">
+          <NavZone id="detail-actions" axis="x" className="detail__actions">
             {p.kind === "play" || p.kind === "resume" || p.kind === "focus" || p.kind === "busy" ? (
-              <button className="btn btn--star btn--xl" onClick={() => actions.primary(game, session)} disabled={p.kind === "busy"} {...focusable("button", "detail:primary", { autoFocus: true })}>
-                <Play size={22} fill="currentColor" /> {p.label}
+              <button className="btn btn--star btn--lg" onClick={() => actions.primary(game, session)} disabled={p.kind === "busy"} {...focusable("button", "detail:primary", { autoFocus: true })}>
+                <Play size={20} fill="currentColor" /> {p.label}
               </button>
             ) : p.kind === "install" ? (
-              <button className="btn btn--star btn--xl" onClick={() => actions.primary(game, session)} {...focusable("button", "detail:primary", { autoFocus: true })}>
-                <Download size={22} /> Instalar
+              <button className="btn btn--star btn--lg" onClick={() => actions.primary(game, session)} {...focusable("button", "detail:primary", { autoFocus: true })}>
+                <Download size={20} /> Instalar
               </button>
             ) : (
               <p className="detail__notice">{installNotice(game)}</p>
             )}
-            {session && can("suspend") && (
-              <button className="btn btn--lg btn--glass" onClick={() => actions.suspend(session)} {...focusable("button")}>
-                <Pause size={18} /> Suspender
-              </button>
+            <Button
+              size="lg"
+              icon={<Star size={19} fill={game.favorite ? "currentColor" : "none"} />}
+              label={game.favorite ? "Quitar de favoritos" : "Añadir a favoritos"}
+              aria-pressed={game.favorite}
+              onClick={() => void toggleFav()}
+              focusKey="detail:favorite"
+            />
+            {game.install_path && installed && (
+              <Button size="lg" icon={<FolderOpen size={19} />} label="Abrir carpeta" onClick={() => void openFolder()} focusKey="detail:folder" />
             )}
-            {session && can("close") && (
-              <button className="btn btn--lg btn--glass" onClick={() => actions.close(session)} {...focusable("button")}>
-                <X size={18} /> Cerrar juego
-              </button>
-            )}
-            {session && can("force_close") && (
-              <button className="btn btn--lg btn--quiet" onClick={() => actions.forceClose(session)} {...focusable("button")}>
-                <OctagonX size={18} /> Forzar cierre
-              </button>
-            )}
-            <button className="btn btn--lg btn--glass btn--icon" aria-pressed={game.favorite} onClick={toggleFav} title={game.favorite ? "Quitar de favoritos" : "Añadir a favoritos"} {...focusable("button")}>
-              <Star size={19} fill={game.favorite ? "currentColor" : "none"} />
-              <span className="sr-only">Favorito</span>
-            </button>
-          </div>
+          </NavZone>
         </div>
       </section>
 
@@ -188,23 +181,23 @@ export function GameDetailView({ id }: { id: string }) {
           ) : session ? (
             <>
               <p className="panel__state">
-                {VISIBLE_LABEL[visibleState(session)]} · {TIER_LABEL[session.tier]}
-                {session.resume_stage && session.state === "RUNNING" && session.resume_stage !== "FOREGROUND_CONFIRMED" ? ` · ${STAGE_LABEL[session.resume_stage]}` : ""}
+                {sessionWhen(session)}
+                {session.emulator ? ` con ${session.emulator}` : ""}
+                {session.resume_stage && session.state === "RUNNING" && session.resume_stage !== "FOREGROUND_CONFIRMED" ? `. ${STAGE_LABEL[session.resume_stage]}` : ""}
               </p>
-              <p className="panel__note">{persistenceNote(session)}</p>
-              {(session.recover_note || session.detail) && <p className="panel__note panel__note--warn">{session.recover_note ?? session.detail}</p>}
+              <SessionActions s={session} game={game} zone="detail-session" primary={false} />
+              {session.qrx && session.qrx.survives.length > 0 && <SurvivalList survives={session.qrx.survives} />}
+              <SessionNotes s={session} />
               <SessionFigures s={session} />
               <ResourceDetails s={session} />
-              <div className="actions">
-                <button className="btn btn--sm btn--glass" onClick={showHistory} {...focusable("button")}>
-                  <History size={15} /> Historial
-                </button>
-              </div>
             </>
           ) : !installed && game.install_state !== "UPDATING" ? (
             <p className="panel__state">Quick Resume estará disponible cuando el juego esté instalado en este PC.</p>
           ) : (
-            <p className="panel__state">Sin sesión. Ábrelo desde NOVA y, al cambiar a otro juego con el Switcher, quedará suspendido en memoria para volver sin reiniciarlo.</p>
+            <>
+              <p className="panel__state">Sin sesión. Ábrelo desde NOVA y, al cambiar a otro juego, quedará en pausa para volver sin reiniciarlo.</p>
+              {qrx.data && qrx.data.survives.length > 0 && <SurvivalList survives={qrx.data.survives} />}
+            </>
           )}
           {!installed && game.install_state !== "UPDATING" && !session ? null : ac.length > 0 ? (
             game.compat &&
@@ -214,9 +207,26 @@ export function GameDetailView({ id }: { id: string }) {
               </button>
             )
           ) : (
-            <QrCompatPanel gameId={game.id} refreshKey={session ? `${session.id}:${session.state}:${session.tier}:${session.detail ?? ""}` : "none"} />
+            <div className="block">
+              <h3 className="block__title">Compatibilidad</h3>
+              <QrCompatPanel gameId={game.id} refreshKey={session ? `${session.id}:${session.state}:${session.tier}:${session.detail ?? ""}` : "none"} />
+            </div>
           )}
+          {qrx.error && <p className="snotes__text snotes__text--bad">No se pudieron leer los datos de continuidad: {qrx.error}</p>}
         </section>
+
+        {qrx.data?.tier === "QRE" && (installed || qrx.data.states.length > 0) && (
+          <section className="panel" aria-label="Estados guardados" data-nav-zone="detail-states">
+            <h2 className="panel__title">Estados guardados</h2>
+            <SavedStates game={game} session={session} data={qrx.data} reload={qrx.reload} />
+          </section>
+        )}
+        {qrx.data?.tier === "QR1" && ac.length === 0 && installed && (
+          <section className="panel" aria-label="Prueba de hibernación" data-nav-zone="detail-s4">
+            <h2 className="panel__title">Prueba de hibernación</h2>
+            <HibernationPanel data={qrx.data} reload={qrx.reload} />
+          </section>
+        )}
 
         <section className="panel" aria-label="Información" data-nav-zone="detail-info">
           <h2 className="panel__title">Información</h2>
@@ -300,11 +310,6 @@ export function GameDetailView({ id }: { id: string }) {
             )}
           </dl>
           <div className="actions">
-            {game.install_path && installed && (
-              <button className="btn btn--sm btn--glass" onClick={openFolder} {...focusable("button")}>
-                <FolderOpen size={15} /> Abrir carpeta
-              </button>
-            )}
             <button className="btn btn--sm btn--glass" onClick={() => setEditing(true)} {...focusable("button")}>
               <Pencil size={15} /> {isCustom ? "Editar" : "Portada y origen"}
             </button>
@@ -337,21 +342,6 @@ export function GameDetailView({ id }: { id: string }) {
               ? "Se quitará de tu biblioteca junto con su portada personalizada. Los archivos del juego no se tocan."
               : `${game.display_source_label} lo seguirá detectando, así que NOVA lo oculta en lugar de borrarlo. Puedes mostrarlo otra vez en Ajustes → Integraciones.`}
           </p>
-        </Dialog>
-      )}
-      {history && session && (
-        <Dialog title={`Historial · ${session.game_name}`} onClose={() => setHistory(null)} width={600} footer={<button className="btn btn--glass" onClick={() => setHistory(null)} {...focusable("button", undefined, { autoFocus: true })}>Cerrar</button>}>
-          <ol className="qr-history">
-            {history.map((e, i) => (
-              <li key={i}>
-                <time className="num">{new Date(e.at * 1000).toLocaleString("es")}</time>
-                <span>
-                  {e.to_state ? VISIBLE_LABEL[visibleState({ state: e.to_state, tier: session.tier })] : "Nota"}
-                  {e.detail ? ` — ${e.detail}` : ""}
-                </span>
-              </li>
-            ))}
-          </ol>
         </Dialog>
       )}
     </div>

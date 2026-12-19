@@ -9,6 +9,7 @@
 pub mod hotkey;
 pub mod library;
 pub mod padcombo;
+pub mod qrx;
 pub mod sessions;
 
 /// Marca de tiempo Unix en segundos.
