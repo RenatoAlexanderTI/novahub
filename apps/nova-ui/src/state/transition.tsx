@@ -67,7 +67,7 @@ export function useTransition(): Ctx {
 /** Portada de origen: la que tiene el foco (si es una portada), para expandirla. */
 function sourceRect(): DOMRect | null {
   const a = document.activeElement as HTMLElement | null;
-  const art = a?.closest(".tile")?.querySelector(".tile__art") ?? a?.closest(".hero")?.querySelector(".hero__title, .hero__logo");
+  const art = a?.matches("[data-art]") ? a : a?.querySelector("[data-art]") ?? a?.closest(".hero")?.querySelector(".hero__title, .hero__logo");
   return art ? art.getBoundingClientRect() : null;
 }
 

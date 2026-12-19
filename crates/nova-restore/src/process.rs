@@ -72,7 +72,8 @@ pub struct SuspendTimings {
 }
 
 impl SuspendReceipt {
-    /// RAM residente liberada, solo si se midió antes y después.
+    /// RAM que salió del proceso, solo si se midió antes y después. No es RAM libre: Windows puede
+    /// conservarla comprimida.
     pub fn resident_freed(&self) -> Option<u64> {
         self.working_set_after.map(|after| self.working_set_before.saturating_sub(after))
     }

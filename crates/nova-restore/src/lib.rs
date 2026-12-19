@@ -9,6 +9,7 @@
 //! - [`admission`]: controlador de admisión de memoria (¿cabe otra sesión suspendida?).
 //! - [`compat`]: anticheat por carpeta, procesos, títulos conocidos y servicios, con certeza.
 //! - [`emulators`]: QR-E, adaptadores de save states (RetroArch).
+//! - [`environment`]: huella del entorno de un estado guardado (juego, núcleo, emulador, ajustes).
 //! - [`window`]: elección de la ventana principal y comprobación del primer plano al reanudar.
 //! - [`diag`]: diagnóstico de hilos, solo lectura.
 //! - [`kernel_wait`]: excepción controlada para hilos con la suspensión pendiente en el núcleo.
@@ -18,6 +19,7 @@ pub mod checkpoint;
 pub mod compat;
 pub mod diag;
 pub mod emulators;
+pub mod environment;
 pub mod kernel_wait;
 pub mod platform;
 pub mod preflight;

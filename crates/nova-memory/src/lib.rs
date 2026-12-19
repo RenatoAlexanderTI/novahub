@@ -129,6 +129,38 @@ pub fn sample(disk_path: &Path) -> SystemMetrics {
     m
 }
 
+/// Solo RAM y memoria comprometida: para muestrear varias veces por segundo.
+pub fn memory_only() -> SystemMetrics {
+    platform::memory()
+}
+
+/// RAM ocupada por páginas que ya no están en ningún proceso, pero que Windows todavía no ha
+/// llevado al disco. No está disponible para otros programas sin más trabajo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct RetainedRam {
+    /// Lista de páginas modificadas: pendientes de comprimir o de escribir.
+    pub modified: u64,
+    /// Memoria comprimida (proceso «Memory Compression»).
+    pub compressed: u64,
+}
+
+impl RetainedRam {
+    pub fn total(&self) -> u64 {
+        self.modified + self.compressed
+    }
+}
+
+/// `None` si el sistema no da alguno de los dos contadores: sin ellos no se puede saber cuánta RAM
+/// quedó libre tras un recorte.
+pub fn retained_ram() -> Option<RetainedRam> {
+    let mut r = gpu::read_counters(&[r"\Memory\Modified Page List Bytes", r"\Process(*)\Working Set"])?;
+    let processes = r.pop()??;
+    let modified = r.pop()??.first()?.1;
+    // Con la compresión desactivada ese proceso no existe y no hay nada comprimido.
+    let compressed = processes.iter().find(|(n, _)| n == "Memory Compression").map_or(0, |(_, v)| *v);
+    Some(RetainedRam { modified, compressed })
+}
+
 /// Configuración de energía de Windows relevante para la continuidad de los juegos (QR-S).
 ///
 /// - Hibernación (S4): Windows guarda la RAM en `hiberfil.sys` y la restaura al encender; los
@@ -418,6 +450,15 @@ mod platform {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn retained_ram_is_measured_on_windows_only() {
+        let r = super::retained_ram();
+        assert_eq!(r.is_some(), cfg!(windows));
+        if let Some(r) = r {
+            assert!(r.total() < super::memory_only().ram_total_bytes.unwrap());
+        }
+    }
+
     #[test]
     fn sample_reports_measured_values() {
         let m = super::sample(std::path::Path::new("."));

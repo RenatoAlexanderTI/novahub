@@ -190,6 +190,34 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX power_events_by_time ON power_events(at)
     "#,
+    // v10 — NOVA QR-X: aviso por sesión, ciclos de validación de hibernación y estados guardados
+    // con nombre. Solo añade; no toca datos existentes.
+    r#"
+    ALTER TABLE sessions ADD COLUMN qrx_fault TEXT;
+    CREATE TABLE s4_cycles (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        game_id TEXT NOT NULL,
+        session_id TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        data_json TEXT NOT NULL
+    );
+    CREATE INDEX s4_cycles_by_game ON s4_cycles(game_id, id);
+    CREATE TABLE saved_states (
+        id TEXT PRIMARY KEY,
+        game_id TEXT,
+        game_name TEXT NOT NULL,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        adapter TEXT NOT NULL,
+        rel_path TEXT NOT NULL,
+        bytes INTEGER NOT NULL,
+        sha256 TEXT NOT NULL,
+        slot INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+    );
+    CREATE INDEX saved_states_by_game ON saved_states(game_id, created_at)
+    "#,
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;

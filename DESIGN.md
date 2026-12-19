@@ -1,259 +1,165 @@
 ---
 name: NOVA HUB
-description: A planetarium at showtime — the dome is dark, the chosen game is projected across it, and whatever has focus flares like a new star.
+description: The game's own art fills the room; NOVA is the light around it. Neutral graphite that takes a trace of each game's colour, white for the one action and the focus, aurora green for what is on.
 colors:
-  sky-0: "#04060d"
-  sky-1: "#080c19"
-  sky-2: "#0e1428"
-  sky-3: "#161e3a"
-  sky-4: "#202a4d"
-  edge: "rgba(214, 224, 255, 0.09)"
-  edge-strong: "rgba(214, 224, 255, 0.18)"
-  graticule: "rgba(188, 204, 255, 0.11)"
-  text: "#eef0fb"
-  text-2: "#b2b8d6"
-  text-3: "#8b92b6"
-  starlight: "#fff1d6"
-  starlight-ink: "#17120a"
-  nova: "#ff5a7e"
-  nova-ink: "#23050d"
-  ok-oiii: "#4fe0c3"
-  warn-sodium: "#ffb547"
-  bad: "#ff6b57"
-  info: "#9cc8ff"
+  sky-0: "#0b0d0e"
+  sky-1: "#121516"
+  sky-2: "#1a1e1f"
+  sky-3: "#24292a"
+  sky-4: "#333a3b"
+  edge: "rgba(226, 238, 232, 0.09)"
+  edge-strong: "rgba(226, 238, 232, 0.19)"
+  text: "#f4f7f6"
+  text-2: "#bcc5c1"
+  text-3: "#97a19d"
+  starlight: "#ffffff"
+  starlight-ink: "#0d1112"
+  nova: "#74dd95"
+  nova-ink: "#04210f"
+  ok: "#74dd95"
+  mem: "#8cc8ff"
+  disk: "#c5a9ff"
+  warn: "#ffc163"
+  bad: "#ff8577"
 typography:
   display:
     fontFamily: "Archivo Variable, Geist Variable, sans-serif"
-    fontSize: "clamp(3.25rem, 2rem + 4.6vw, 6rem)"
-    fontWeight: 800
-    lineHeight: 0.95
-    letterSpacing: "0.002em"
-    fontVariation: "\"wdth\" 125"
+    fontSize: "72u"
+    fontWeight: 780
+    lineHeight: 1
+    letterSpacing: "-0.02em"
+    fontVariation: "\"wdth\" 104"
   headline:
     fontFamily: "Archivo Variable, Geist Variable, sans-serif"
-    fontSize: "clamp(2rem, 1.4rem + 1.8vw, 3rem)"
-    fontWeight: 800
-    lineHeight: 1
-    fontVariation: "\"wdth\" 125"
-  label:
-    fontFamily: "Archivo Variable, Geist Variable, sans-serif"
-    fontSize: "0.8125rem"
+    fontSize: "38u"
     fontWeight: 760
-    letterSpacing: "0.18em"
-    fontVariation: "\"wdth\" 125"
-  catalog:
+  title:
     fontFamily: "Archivo Variable, Geist Variable, sans-serif"
-    fontSize: "14px"
-    fontWeight: 650
-    letterSpacing: "0.08em"
-    fontVariation: "\"wdth\" 118"
+    fontSize: "27u"
+    fontWeight: 720
   body:
     fontFamily: "Geist Variable, Segoe UI Variable, Segoe UI, system-ui, sans-serif"
-    fontSize: "1rem"
-    fontWeight: 400
+    fontSize: "16u"
     lineHeight: 1.5
-  meta:
+  small:
     fontFamily: "Geist Variable, Segoe UI Variable, Segoe UI, system-ui, sans-serif"
-    fontSize: "0.875rem"
-    fontWeight: 400
+    fontSize: "14.5u"
 rounded:
-  sm: "6px"
-  md: "10px"
-  lg: "14px"
+  xs: "4u"
+  sm: "8u"
+  md: "8u"
+  lg: "12u"
   pill: "999px"
 spacing:
-  gutter: "clamp(28px, 4.2vw, 88px)"
-  row-gap: "clamp(28px, 3vh, 44px)"
-  tile-w: "clamp(150px, 10.5vw, 220px)"
-  strip-gap: "20px"
+  page-x: "max(64u, 3.4vw)"
+  tile: "226u"
+  tile-open: "402u"
 components:
   button-star:
     backgroundColor: "{colors.starlight}"
     textColor: "{colors.starlight-ink}"
-    rounded: "{rounded.pill}"
-    height: "42px"
-    padding: "0 18px"
+    rounded: "{rounded.sm}"
   button-default:
-    backgroundColor: "rgba(214, 224, 255, 0.08)"
+    backgroundColor: "rgba(9, 11, 12, 0.5)"
     textColor: "{colors.text}"
-    rounded: "{rounded.pill}"
-    height: "42px"
-    padding: "0 18px"
-  button-glass:
-    backgroundColor: "rgba(8, 12, 26, 0.62)"
-    textColor: "{colors.text}"
-    rounded: "{rounded.pill}"
-    height: "42px"
+    rounded: "{rounded.sm}"
   button-danger:
-    backgroundColor: "{colors.bad}"
-    textColor: "#2a0905"
-    rounded: "{rounded.pill}"
-    height: "42px"
-  tab:
-    textColor: "{colors.text-2}"
-    rounded: "{rounded.pill}"
-    height: "40px"
-    padding: "0 16px"
+    backgroundColor: "rgba(255, 133, 119, 0.14)"
+    textColor: "#ffc9c1"
+    rounded: "{rounded.sm}"
   tab-active:
-    backgroundColor: "rgba(214, 224, 255, 0.08)"
+    backgroundColor: "rgba(226, 238, 232, 0.1)"
     textColor: "{colors.text}"
-    rounded: "{rounded.pill}"
-  tile-art:
-    backgroundColor: "{colors.sky-2}"
-    rounded: "{rounded.md}"
-    width: "{spacing.tile-w}"
+    rounded: "{rounded.sm}"
   panel:
-    backgroundColor: "rgba(8, 12, 25, 0.78)"
+    backgroundColor: "rgba(25, 29, 30, 0.9)"
     rounded: "{rounded.lg}"
-    padding: "24px 26px"
-  search:
-    backgroundColor: "rgba(8, 12, 26, 0.62)"
-    textColor: "{colors.text}"
-    rounded: "{rounded.pill}"
-    height: "42px"
 ---
 
-# Design System: NOVA HUB
+# Design System: NOVA HUB 4.0, «Aurora»
+
+`u` is the console unit: 1px at 1080 lines, 1.33px at 1440p, 2px at 4K. Every size uses it, so the
+interface looks the same from the couch on any screen.
 
 ## Overview
 
-**Creative North Star: "The Planetarium at Showtime"**
+**Creative North Star: "The light around the game"**
 
-NOVA is watched from a couch or a desk, at night, on a big screen two or three metres away, with a controller in hand. The room is dark, so the interface is a dome of deep sky. The game you were last playing is projected across it full-bleed, and whatever holds focus lights up like a new star: a four-point flare in NOVA's rose blooms at its corner and a warm starlight ring settles around it. Everything else stays quiet so the game's own art carries the screen.
+NOVA is used at night, on a large screen, with a controller or a keyboard. The player came for a game,
+so the game's own art owns the first screen and NOVA steps back. What NOVA contributes is certainty:
+which game is running, which is paused, and whether that pause lives in memory or on disk.
 
-The structure is a star atlas. A faint celestial graticule (curved right-ascension and declination lines, a dashed ecliptic) is the horizon between the projection and the rows. Titles are set in the widest cut of Archivo like the lettering on an atlas plate. Catalog lines sit directly beneath them as tracked small capitals (source · state · time). Reading text is Geist. Surfaces are night-sky panes with a hairline edge of starlight, never stacks of frosted glass.
-
-Density follows the mode. Home and the game detail are projection: the art leads. Biblioteca, Quick Resume and Ajustes are operating rooms: scannable rows, honest numbers, every action one press away. NOVA does not imitate a console vendor's dashboard. It refuses the category default of rounded app tiles over a blurred wallpaper with one brand-coloured ring.
+The structure is a console dashboard: one large hero, one main row directly under it, quieter rows
+below. The language is NOVA's own, not a vendor's: no vendor logos, shapes, sounds or names.
 
 **Key Characteristics:**
-- A deep blue-black dome; the selected game's art is crossfaded across it.
-- A celestial graticule as the structural horizon.
-- Wide Archivo display lettering with a tracked catalog line under it.
-- Starlight warm-white for the one primary action and for the focus ring.
-- H-alpha rose for NOVA's own emission: active states, counts and the flare.
-- Exponential ease-out, transform and opacity only, nothing bounces, everything can be switched off.
+- Full-bleed art of the selected game. With only a vertical cover it is blurred, never stretched.
+- Neutral graphite surfaces carrying 7 to 14 % of a colour sampled from that art.
+- Square tiles; the focused one opens to 16:9 and reveals the wide art. This is the signature.
+- White for the primary action and the focus ring. Green only for "on" and "playing".
+- Blue for memory, violet for disk. Always with an icon and words.
 
 ## Colors
 
-A night sky with three emission lines: the palette is almost entirely blue-black, lit by starlight and by the emission colours of real nebulae.
-
-### Primary
-- **Starlight** (`starlight`): fills the single primary action on a screen (Jugar, Reanudar, Ir al juego) and draws every focus ring. Its ink is **Starlight Ink** (`starlight-ink`).
-- **H-alpha Rose** (`nova`): NOVA's own emission colour. It marks the active tab dot, counts, the suspended state, toggles that are on and the focus flare. It is the default accent; Ajustes → Apariencia can swap it for Info Blue, OIII Teal or Sodium Amber via `data-accent`.
-
-### Secondary
-- **OIII Teal** (`ok-oiii`): the "ok" state. Used for "Jugando", stable memory pressure and the system dot.
-- **Sodium Amber** (`warn-sodium`): the warning state. Used for "en segundo plano", "reanudando" and tight memory.
-
-### Tertiary
-- **Flare Red** (`bad`): errors, failed sessions and destructive buttons only.
-- **Info Blue** (`info`): informational notes; also the alternative "starlight" accent.
-
-### Neutral
-- **Deep Sky** (`sky-0` → `sky-4`): the five grounds, from the page field (`sky-0`) up to raised panes (`sky-4`). The body sits on `sky-0`.
-- **Star Edge** (`edge`, `edge-strong`): the 1px hairlines on panes, inputs and buttons; the stronger edge marks hover and secondary buttons.
-- **Graticule Line** (`graticule`): the celestial grid only.
-- **Sky-tinted Text** (`text`, `text-2`, `text-3`): primary, secondary and tertiary text. All three are tinted toward the sky; none is a neutral grey.
-
 ### Named Rules
-**The One Star Rule.** Each screen has exactly one starlight-filled button: the action the player most likely wants. Everything else is a default, glass or quiet button.
+**The One White Rule.** One white-filled button per screen: what the player most likely wants.
 
-**The Emission Rule.** Rose, teal and amber are states, not decoration. A colour that appears without a state behind it is a defect.
+**The Two Homes Rule.** A paused game is either in memory (`mem`, RAM icon, "En memoria") or on disk
+(`disk`, drive icon, "Guardado en disco"). A memory session is never called saved. A running game says
+where it *will* go: "Quedará en memoria".
+
+**The Borrowed Colour Rule.** `--tint` comes from the art and only touches surfaces. It never colours
+text, states or focus, so contrast does not depend on the game.
+
+**The State Rule.** Green, blue, violet, amber and red each mean something. Without a state behind it,
+a colour is a defect.
 
 ## Typography
 
-**Display Font:** Archivo Variable at `wdth` 125 (fallback Geist Variable, sans-serif)
-**Body Font:** Geist Variable (fallback Segoe UI Variable, Segoe UI, system-ui)
-**Label/Mono Font:** Cascadia Mono / Consolas, only for paths, launch commands and other literal data
-
-**Character:** Expanded, heavy atlas capitals against a calm, neutral reading face. The width carries the drama, so the display never needs effects.
-
-### Hierarchy
-- **Display** (800, `clamp(3.25rem, 2rem + 4.6vw, 6rem)`, line-height 0.95): the projected game title on Home and the game detail. Uppercase, balanced, at most two lines.
-- **Headline** (800, `clamp(2rem, 1.4rem + 1.8vw, 3rem)`): page titles (Biblioteca, Quick Resume, Ajustes) and the selected session's name.
-- **Label** (760, 0.8125rem, tracked 0.18em, uppercase): row titles such as QUICK RESUME and JUMP BACK IN. These are headings in their own right, never eyebrows above another heading.
-- **Catalog** (650, 14px, `wdth` 118, tracked 0.08em, uppercase): the line directly under a display title, reading source · state · time.
-- **Body** (400, 1rem / 1.5): descriptions and settings help, kept to about 62ch.
-- **Meta** (400, 0.875rem): tile captions, timestamps and numbers (`tabular-nums`).
-
-### Named Rules
-**The Under-the-Title Rule.** Catalog information goes beneath the title it describes, never above it. Nothing labels a heading from above.
-
-**The No-Effects Rule.** No text shadows, gradient text or outlines on display type. Contrast comes from the dome's dark left side.
+Archivo (slightly wide) for names and titles; Geist for reading; Cascadia Mono only for paths and
+literal commands. Sentence case everywhere. No tracked capitals, no eyebrow labels, no middle dots
+joining facts: facts are separated by space. A game's real logo replaces its title when there is one.
 
 ## Layout
 
-The window is a three-row grid: a 64px top bar, the scrolling view, and the dome behind both. The page gutter is fluid (`gutter`) and every row, title and strip aligns to it.
+- **Top bar** (76u): mark, sections, memory, controller, clock, window controls. Left-aligned.
+- **Inicio:** hero, main row, Quick Resume, Seguir jugando, Favoritos, Tu equipo.
+- **Biblioteca:** filters and covers; the selected game's panel stays on the right.
+- **Quick Resume:** sessions left, inspector right.
+- **Ficha:** hero, then Quick Resume on the left and tests, saved states and facts on the right.
+- **Overlay:** a left panel, 30 % of the screen. The game stays visible beside it.
 
-On Home the hero fills about 62% of the viewport height, with copy anchored bottom-left. The first row of covers rides up onto the hero's base, so the covers cross the bottom fade of the projection. Rows are horizontal strips of 2:3 covers (`tile-w`, 20px apart) with `row-gap` between them. Quick access ends the page as a single four-column legend strip, not cards.
+Breakpoints: 1280px drops the memory bar, 1100px stacks the two-column screens, 900px hides the library
+panel.
 
-Biblioteca and Ajustes use a left index column with the content to its right. Below 1100px the index collapses above the content. The minimum window is 1100 × 680. Below 1280px the four-column legend becomes two columns and the RAM readout leaves the top bar. From 2400px wide (QHD and ultrawide) the covers grow to at most 260px and the display title is capped at 1200px, so text never stretches across an ultrawide.
+## Elevation
 
-Compact density (`data-density="compact"`) narrows covers and row gaps; it never changes the type scale.
-
-## Elevation & Depth
-
-Depth is optical, not material. The dome is the farthest layer: the game art plate is blurred for covers or sharp for hero art, masked to fade downward, and crossfaded over 700ms. The graticule sits on top of it. Panes are translucent sky (`rgba(8, 12, 25, 0.78)`) with a hairline edge and no blur stacks. Covers are the only elements that cast shadows, because they are objects held up in front of the sky.
-
-### Shadow Vocabulary
-- **Lift** (`box-shadow: 0 18px 40px -16px rgba(0,0,0,0.75), 0 4px 10px -4px rgba(0,0,0,0.5)`): covers at rest.
-- **Focus lift** (`box-shadow: 0 26px 50px -18px rgba(0,0,0,0.85), 0 0 0 1px rgba(255,241,214,0.25)`): the focused cover, together with `translateY(-6px) scale(1.05)`.
-- **Pop** (`box-shadow: 0 30px 80px -24px rgba(0,0,0,0.85)`): dialogs.
-
-### Named Rules
-**The Held-Up Rule.** Only things you can pick (covers, dialogs) cast shadows. Panes, bars and buttons stay flat on the sky.
-
-## Shapes
-
-Pills for anything you press: buttons, tabs, the search field and segmented choices (`rounded.pill`). Covers and inputs use a gentle 10px radius (`rounded.md`), panes 14px (`rounded.lg`), and small chips 6px (`rounded.sm`). Borders are always the full 1px star edge, never a bar down one side. The recurring silhouette is the four-point star, which serves as the NOVA mark and the focus flare.
+Panels are flat. Only what floats casts a shadow: dialogs, menus, the overlay and the focused cover.
+When the page scrolls, the backdrop dims so text never sits on bright art.
 
 ## Components
 
-### Buttons
-- **Shape:** full pill (`rounded.pill`), 42px tall, 48px in the hero (`btn--lg`).
-- **Primary (star):** starlight fill with starlight ink, weight 700. It brightens to #fff8ea on hover.
-- **Default:** a faint starlight wash with a hairline edge.
-- **Glass:** a deep sky wash (`rgba(8,12,26,0.62)`) with the strong edge, for actions laid over art.
-- **Danger:** flare-red fill, used only for confirmed destructive actions.
-- **Quiet:** transparent, for tertiary actions such as Eliminar or Historial.
-- **States:** press scales to 0.97; keyboard or controller focus draws a 2px starlight outline. Hero actions never wrap.
+- **Buttons:** 8u corners. Star (white), default (dark with a hairline), quiet (no fill), danger (red
+  tint, only inside a confirmation). Press feedback between 100 and 160 ms.
+- **Tile:** 226u square to 402u open in 300 ms. The wide art is always full size and is uncovered, not
+  stretched.
+- **State chip:** top-left on the art, solid dark ground, coloured dot plus word.
+- **Focus ring:** white, 3u, with a dark separator so it reads on white art. Strong with keyboard and
+  controller, faint with the mouse.
+- **Destructive dialogs:** focus starts on Cancelar. The agent writes the text.
 
-### Cover Tile (signature)
-- **Art:** 2:3, `rounded.md`, with the Lift shadow. Suspended games are dimmed (saturate 0.6, brightness 0.72), never greyed out.
-- **State chip:** a dark pill on the art's lower-left with a coloured dot (teal for playing, rose for suspended, amber for background or resuming).
-- **Focus:** the cover lifts and scales to 1.05, the starlight ring settles 4px outside it, the rose flare blooms at the top-left corner, and the dome crossfades to that game.
+## Motion
 
-### The Flare (signature)
-A 30px four-point star in the accent colour sits at the focused element's corner. It scales from 0 to 1 and rotates from −45° to 0° over `--t-med` with exponential ease-out, with no overshoot. With motion reduced or off it simply appears.
-
-### Panes
-- **Corner style:** `rounded.lg`. **Background:** translucent sky. **Border:** full hairline edge. **Padding:** 24px 26px.
-- **Title:** label style (wide Archivo, tracked, uppercase).
-
-### Inputs / Fields
-- **Search:** pill, deep sky wash, strong edge; the border turns starlight while focused. The library opens it with X, Ctrl+F or `/`.
-- **Selects and segmented choices:** pills; the selected segment is filled with starlight.
-
-### Navigation
-- **Top bar:** the NOVA mark at left. Pill tabs sit at centre with LB/RB hints; the active tab gets a faint wash and a rose dot beneath it, and the Quick Resume count is a rose badge. RAM, controller and clock sit at right, followed by window controls when frameless.
-- **Index columns (Biblioteca, Ajustes):** stacked items; the selected one gets a rose-tinted wash and its count turns rose.
-
-### Quick Access Legend
-A single strip ruled top and bottom with the star edge, split into four entries by vertical hairlines. Each entry has a 16px title and a one-line live reading. It contains no big numbers and no cards.
+Strong ease-out, no bounce. Transform and opacity, except the tile's width. The one authored moment is
+the tile opening while the backdrop crossfades. Nothing staggers on keyboard navigation.
+`prefers-reduced-motion` and Ajustes → Rendimiento both turn it off.
 
 ## Do's and Don'ts
 
-### Do:
-- **Do** project the selected game's real art across the dome, falling back to its cover (blurred) and then to a hue drawn from its name.
-- **Do** keep exactly one starlight-filled action per screen (The One Star Rule).
-- **Do** set catalog information under the title as tracked small caps: source · state · time.
-- **Do** keep motion to transform and opacity with `cubic-bezier(0.16, 1, 0.3, 1)`, and honour `prefers-reduced-motion` plus the Rendimiento switch.
-- **Do** show "no medible" or "no disponible" when the agent cannot measure something; never fill the gap with a plausible number.
-
-### Don't:
-- **Don't** put a label above a heading (eyebrow/kicker); row titles are the headings.
-- **Don't** build sections from same-size cards with a big number and a small label; use rows, panes or the legend strip.
-- **Don't** add text shadows, gradient text or glow to display type.
-- **Don't** use frosted-glass blur stacks; panes are translucent sky with a hairline edge.
-- **Don't** let anything bounce or overshoot, including the flare.
-- **Don't** copy a console vendor's dashboard: no rounded app-tile grid over a blurred wallpaper with a single brand ring.
+- **Do** say "no medida" when the agent could not measure something.
+- **Do** keep text at 4.5:1 or better over every surface.
+- **Do** give each empty state a next step.
+- **Don't** use a colour without its icon and word for memory and disk.
+- **Don't** show RAM or VRAM figures for a session that is on disk: nothing is running.
+- **Don't** write a colour in a component. Use a token.
+- **Don't** copy a console vendor's logo, icons, sounds or layout one to one.

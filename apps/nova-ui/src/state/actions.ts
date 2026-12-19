@@ -2,12 +2,13 @@
 // NOVA Agent; aquí solo se piden las operaciones, se interpretan sus resultados reales y se
 // acompañan de sonido y avisos. Las acciones destructivas siempre piden confirmación.
 
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useRef } from "react";
 
 import { outcomeOf, type EnterResult } from "../lib/focus";
+import { changesText, mismatchOf } from "../lib/qrx";
 import { play } from "../lib/sound";
 import { NovaError, request } from "../lib/transport";
-import type { Game, Session } from "../lib/types";
+import type { Game, SavedStateRow, Session } from "../lib/types";
 import { useStore } from "./store";
 import { useTransition } from "./transition";
 
@@ -16,6 +17,8 @@ export type PrimaryKind = "resume" | "focus" | "play" | "install" | "progress" |
 /** La acción principal según el estado REAL del juego (sesión del agente + instalación). */
 export function primaryOf(g: Game | null | undefined, s: Session | null | undefined): { kind: PrimaryKind; label: string } {
   if (s) {
+    // Guardado en disco con otro núcleo o archivo: la reanudación explicará qué cambió.
+    if (s.state === "SAVED" && s.qrx?.environment?.status === "CHANGED") return { kind: "resume", label: "Reanudar" };
     if (s.state === "SUSPENDED" || s.state === "SAVED") return s.recoverable ? { kind: "resume", label: "Reanudar" } : { kind: "details", label: "Ver sesión" };
     if (s.state === "RUNNING") return { kind: "focus", label: s.resume_stage === "BACKGROUND_ACTIVE" ? "Traer al frente" : "Ir al juego" };
     if (s.state === "FAILED" && s.recoverable) return { kind: "resume", label: "Reintentar" };
@@ -56,6 +59,32 @@ export function useGameActions() {
     [notify],
   );
 
+  /**
+   * El juego o su emulador cambiaron desde que se guardó el estado. Si el motor lo permite, decide
+   * el usuario; si no, se explica por qué no se carga. Devuelve `true` si el error era ese.
+   */
+  const offerMismatch = useCallback(
+    (e: unknown, name: string, accept: () => Promise<void>): boolean => {
+      const m = mismatchOf(e);
+      if (!m) return false;
+      play("menu-open");
+      if (!m.canAccept) {
+        play("qr-error");
+        notify(`${name} no se puede reanudar: ${m.changes.map((c) => c.message).join(" ")}`, "error");
+        return true;
+      }
+      setConfirm({
+        title: `${name} ha cambiado desde que se guardó`,
+        body: `${changesText(m.changes)}\n\nEl estado puede no cargar bien. Si lo intentas, el archivo guardado no se modifica.`,
+        accept: "Reanudar de todas formas",
+        run: accept,
+      });
+      return true;
+    },
+    [notify, setConfirm],
+  );
+  const retry = useRef<(s: Session) => void>(() => {});
+
   /** Operación real de reanudar o traer al frente, traducida al resultado de la transición. */
   const sessionOp = useCallback(
     (method: "session_resume" | "session_focus", s: Session) => async (): Promise<EnterResult> => {
@@ -63,13 +92,17 @@ export function useGameActions() {
         const r = await request({ method, params: { id: s.id } });
         return { outcome: outcomeOf(r), sessionId: s.id };
       } catch (e) {
-        fail(e);
+        const accept = async () => {
+          await request({ method: "session_accept_environment", params: { id: s.id } });
+          retry.current(s);
+        };
+        if (!offerMismatch(e, s.game_name, accept)) fail(e);
         return { outcome: "none" };
       } finally {
         refreshQr();
       }
     },
-    [fail, refreshQr],
+    [fail, offerMismatch, refreshQr],
   );
 
   // Reanudar y «Ir al juego» pasan por la transición (la capa muestra el juego y confirma con
@@ -84,6 +117,7 @@ export function useGameActions() {
     },
     [gameOf, sessionOp, transition],
   );
+  retry.current = (s) => void resume(s);
 
   const focus = useCallback(
     async (s: Session) => {
@@ -177,6 +211,46 @@ export function useGameActions() {
     [fail, notify, refreshQr, setConfirm],
   );
 
+  /** Guarda un estado con nombre de un juego de emulador en marcha. Devuelve si se guardó. */
+  const saveState = useCallback(
+    async (s: Session, name: string): Promise<boolean> => {
+      play("qr-suspend");
+      try {
+        const row = await request<SavedStateRow>({ method: "state_save", params: { session_id: s.id, name } });
+        play("qr-suspended");
+        notify(`Estado «${row.name}» guardado y comprobado.`, "ok");
+        return true;
+      } catch (e) {
+        fail(e);
+        return false;
+      } finally {
+        refreshQr();
+      }
+    },
+    [fail, notify, refreshQr],
+  );
+
+  /** Abre el juego con un estado guardado. El agente comprueba archivo y entorno antes de tocar nada. */
+  const restoreState = useCallback(
+    (g: Game, st: SavedStateRow, accept = false) => {
+      const op = async (): Promise<EnterResult> => {
+        try {
+          const r = await request<{ id?: string }>({ method: "state_restore", params: { id: st.id, accept_environment: accept } });
+          return { outcome: outcomeOf(r), sessionId: r?.id };
+        } catch (e) {
+          if (!offerMismatch(e, g.name, async () => restoreStateRef.current(g, st, true))) fail(e);
+          return { outcome: "none" };
+        } finally {
+          refreshQr();
+        }
+      };
+      transition.enter(g, "resume", op);
+    },
+    [fail, offerMismatch, refreshQr, transition],
+  );
+  const restoreStateRef = useRef(restoreState);
+  restoreStateRef.current = restoreState;
+
   const playGame = useCallback(
     async (g: Game) => {
       transition.enter(g, "play", async () => {
@@ -208,7 +282,7 @@ export function useGameActions() {
   );
 
   return useMemo(
-    () => ({ resume, focus, suspend, close, forceClose, playGame, primary, offerClose }),
-    [resume, focus, suspend, close, forceClose, playGame, primary, offerClose],
+    () => ({ resume, focus, suspend, close, forceClose, playGame, primary, offerClose, saveState, restoreState }),
+    [resume, focus, suspend, close, forceClose, playGame, primary, offerClose, saveState, restoreState],
   );
 }

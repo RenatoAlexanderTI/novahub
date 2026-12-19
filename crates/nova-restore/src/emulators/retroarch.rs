@@ -81,7 +81,7 @@ fn split_flag(a: &str) -> (&str, Option<&str>) {
 }
 
 /// Lee `clave = "valor"` del archivo de configuración.
-fn cfg_value(cfg: &str, key: &str) -> Option<String> {
+pub(crate) fn cfg_value(cfg: &str, key: &str) -> Option<String> {
     cfg.lines().find_map(|l| {
         let (k, v) = l.split_once('=')?;
         (k.trim() == key).then(|| v.trim().trim_matches('"').to_string())
@@ -235,21 +235,28 @@ fn same_dir(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// Ruta real del núcleo indicado en el acceso (las relativas se resuelven como lo hace RetroArch).
+pub(crate) fn core_path(p: &EmuProfile) -> Option<PathBuf> {
+    let core_raw = p.core.as_deref()?;
+    let core = PathBuf::from(core_raw);
+    if !core.is_relative() {
+        return Some(core);
+    }
+    let exe_dir = Path::new(&p.exe).parent().unwrap_or(Path::new(".")).to_path_buf();
+    let base = p.working_dir.as_ref().map(PathBuf::from).unwrap_or_else(|| exe_dir.clone());
+    let candidate = base.join(&core);
+    Some(if candidate.is_file() { candidate } else { exe_dir.join(core_raw) })
+}
+
 /// Comprueba que RetroArch podrá guardar estados con este núcleo.
 fn core_check(p: &EmuProfile) -> Result<(), String> {
     let exe_dir = Path::new(&p.exe).parent().unwrap_or(Path::new(".")).to_path_buf();
     let cfg = p.config_path.as_ref().and_then(|c| fs::read_to_string(c).ok()).unwrap_or_default();
-    let core_raw = p.core.as_deref().ok_or("El acceso no indica el núcleo (-L).")?;
+    let core_path = core_path(p).ok_or("El acceso no indica el núcleo (-L).")?;
     let cores_dir = cfg_value(&cfg, "libretro_directory")
         .filter(|v| !v.is_empty() && v != "default")
         .map(|v| expand(&v, &exe_dir))
         .unwrap_or_else(|| exe_dir.join("cores"));
-    let mut core_path = PathBuf::from(core_raw);
-    if core_path.is_relative() {
-        let base = p.working_dir.as_ref().map(PathBuf::from).unwrap_or_else(|| exe_dir.clone());
-        let candidate = base.join(&core_path);
-        core_path = if candidate.is_file() { candidate } else { exe_dir.join(core_raw) };
-    }
     if !core_path.is_file() {
         return Err(format!("No se encuentra el núcleo {}.", core_path.display()));
     }

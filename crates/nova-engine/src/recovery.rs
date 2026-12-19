@@ -173,6 +173,7 @@ impl Engine {
     pub async fn on_power(self: &Arc<Self>, signal: PowerSignal) -> Value {
         match signal {
             PowerSignal::Suspending => {
+                self.note_system_suspending();
                 let _op = self.qr_op.lock().await;
                 let live = self.with_db(|db| db.sessions().list_live()).unwrap_or_default();
                 let mut listed = Vec::new();
@@ -184,6 +185,7 @@ impl Engine {
                         tracing::error!(session = %s.id, error = %e.message, "no se pudo preparar la sesión para la suspensión del sistema");
                     }
                 }
+                self.save_inventory("SYSTEM_SUSPENDING");
                 tracing::info!(sesiones = listed.len(), "Windows va a suspender o hibernar el equipo");
                 self.journal("SYSTEM_SUSPENDING", Some(json!({ "sessions": listed })));
                 self.set_phase(PowerPhase::SystemSuspending);
@@ -204,6 +206,8 @@ impl Engine {
         self.set_phase(PowerPhase::Reconciling);
         let live = self.with_db(|db| db.sessions().list_live()).unwrap_or_default();
         let (mut preserved, mut lost, mut checked) = (0usize, 0usize, 0usize);
+        let hibernated = self.take_hibernated();
+        let frozen = live.iter().filter(|s| s.state == SessionState::Suspended).count();
         for mut s in live {
             let through = s.continuity == Some(Continuity::SystemSuspended);
             if scenario == Scenario::SystemResume && !through {
@@ -211,7 +215,13 @@ impl Engine {
             }
             checked += 1;
             let r = match (s.tier, s.state) {
-                (_, SessionState::Suspended) => self.apply_recovery_verdict(&mut s, scenario, false),
+                (_, SessionState::Suspended) => {
+                    let r = self.apply_recovery_verdict(&mut s, scenario, false);
+                    if hibernated && through {
+                        self.s4_returned(&s, s.state == SessionState::Suspended, frozen);
+                    }
+                    r
+                }
                 (SessionTier::QrE, SessionState::Saved) => self.mark_continuity(&mut s, Continuity::Preserved),
                 (_, SessionState::Running) if main_alive(self.platform.as_ref(), &s) => {
                     if through {
@@ -238,7 +248,7 @@ impl Engine {
             }
         }
         self.refresh_live_count();
-        let summary = json!({ "scenario": scenario, "at": now(), "checked": checked, "preserved": preserved, "lost": lost });
+        let summary = json!({ "scenario": scenario, "at": now(), "checked": checked, "preserved": preserved, "lost": lost, "hibernated": hibernated });
         tracing::info!(?scenario, checked, preserved, lost, "sesiones reconciliadas tras una transición del sistema");
         self.journal("RECONCILED", Some(summary.clone()));
         if let Ok(mut p) = self.power.lock() {
@@ -334,7 +344,7 @@ pub fn tiers() -> Value {
     json!([
         { "tier": "QR0", "label": "Seguimiento", "survives": [], "note": "NOVA sigue el juego pero no lo suspende (anticheat, incompatibilidad o preferencia)." },
         { "tier": "QR1", "label": "En memoria", "survives": ["SWITCH", "SLEEP", "HIBERNATE"], "note": "Suspensión nativa: sobrevive a cambiar de juego, a la suspensión y a la hibernación de Windows. No sobrevive a reiniciar ni a apagar (tampoco con Inicio rápido)." },
-        { "tier": "QRE", "label": "Estado guardado", "survives": ["SWITCH", "SLEEP", "HIBERNATE", "SHUTDOWN"], "note": "Emuladores con estados guardados verificados (RetroArch): sobrevive también al apagado." },
+        { "tier": "QRE", "label": "Estado guardado", "survives": ["SWITCH", "SLEEP", "HIBERNATE", "SHUTDOWN"], "note": "Emuladores con estados guardados verificados (RetroArch y PCSX2): sobrevive también al apagado." },
         { "tier": "QRS", "label": "Hibernación", "survives": ["HIBERNATE"], "note": "Las sesiones QR1 que Windows conserva al hibernar se comprueban y se recuperan al volver." },
         { "tier": "QRP", "label": "Checkpoint de proceso", "survives": [], "note": "No disponible para juegos nativos: Windows no permite restaurar un proceso tras apagar (ver plan técnico)." }
     ])

@@ -6,6 +6,7 @@ import { play } from "../lib/sound";
 import { nativePadCount, onPadPresence } from "../lib/pad";
 import { useFullscreen, windowControls } from "../lib/transport";
 import { useStore, type Route } from "../state/store";
+import { NovaMark } from "./NovaMark";
 
 /** Secciones principales, en el orden que recorren LB/RB. */
 export const SECTIONS: { route: Route["name"]; label: string }[] = [
@@ -60,7 +61,7 @@ export function TopBar() {
   return (
     <header className="topbar" data-nav-region="topbar" data-tauri-drag-region>
       <div className="topbar__brand" data-tauri-drag-region>
-        <img src="/nova-mark.svg" alt="" className="topbar__mark" />
+        <NovaMark className="topbar__mark" />
         <span className="topbar__name">NOVA</span>
       </div>
 
@@ -76,9 +77,8 @@ export function TopBar() {
             onClick={() => {
               if (current !== s.route) play("section");
               navigate({ name: s.route } as Route);
-            }} {...focusable("tab", `tab:${s.route}`)}
-           
-           
+            }}
+            {...focusable("tab", `tab:${s.route}`)}
           >
             {s.label}
             {s.route === "quick-resume" && suspended > 0 && <span className="tab__count num">{suspended}</span>}
@@ -91,6 +91,9 @@ export function TopBar() {
 
       <div className="topbar__status" data-tauri-drag-region>
         <span className={`sysdot sysdot--${pressure.toLowerCase()}`} title="Memoria del sistema (medida por NOVA Agent)">
+          <span className="sysdot__bar" aria-hidden>
+            <span style={{ "--p": (ramPct ?? 0) / 100 } as React.CSSProperties} />
+          </span>
           RAM {ramPct != null ? `${ramPct} %` : "no disponible"}
         </span>
         <Gamepad2 size={18} className={pad ? "topbar__pad is-on" : "topbar__pad"} aria-label={pad ? "Mando conectado" : "Sin mando"} />

@@ -1,7 +1,7 @@
 import { ArrowUpRight, Download, Info, Loader2, MoreHorizontal, Play, RotateCcw } from "lucide-react";
 
-import { Cover } from "../Cover";
 import { SourceBadge } from "../SourceBadge";
+import { SessionMechanism } from "../qrx/Mechanism";
 import { Button } from "../ui/Button";
 import { PadGlyph } from "../ui/PadGlyph";
 import { NavZone, openOptions } from "../../nav";
@@ -11,6 +11,7 @@ import { play } from "../../lib/sound";
 import type { Game, Session } from "../../lib/types";
 import { primaryOf, useGameActions, type PrimaryKind } from "../../state/actions";
 import { useStore } from "../../state/store";
+import { WideArt } from "./GameCard";
 
 const PRIMARY_ICON: Partial<Record<PrimaryKind, React.ReactNode>> = {
   play: <Play size={18} />,
@@ -38,7 +39,7 @@ function qrText(g: Game, s: Session | null): string {
  *
  * Se actualiza con la selección (foco de una portada) pero **nunca toma el foco**: no tiene
  * `autoFocus`, va después de la cuadrícula en el DOM (el foco inicial cae en la primera portada)
- * y solo se entra en él con ← desde la primera columna, con el ratón o con el teclado. Con el
+ * y solo se entra en él con → desde la última columna, con el ratón o con el teclado. Con el
  * mando, las acciones están también en la portada: A Detalles, Y acción principal, X Opciones.
  */
 export function LibraryPanel({ game, session }: { game: Game | null; session: Session | null }) {
@@ -83,15 +84,18 @@ export function LibraryPanel({ game, session }: { game: Game | null; session: Se
 
   return (
     <aside className="lpanel" aria-label={`Seleccionado: ${game.name}`} aria-live="polite" data-install={game.install_state.toLowerCase()}>
-      <div className="lpanel__cover" key={game.id}>
-        <Cover game={game} />
+      <div className="lpanel__art" key={game.id}>
+        <WideArt game={game} name={game.name} />
       </div>
 
       <div className="lpanel__body">
         <h2 className="lpanel__name" title={game.name} data-long={game.name.length > 38 ? "" : undefined}>
           {game.name}
         </h2>
-        <SourceBadge source={game.display_source} />
+        <p className="lpanel__tags">
+          <SourceBadge source={game.display_source} />
+          {session && <SessionMechanism s={session} size="sm" />}
+        </p>
 
         <dl className="lpanel__facts">
           <div>

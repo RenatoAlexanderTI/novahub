@@ -235,6 +235,8 @@ impl Engine {
             return Err(ApiError::new("CONFIRM_HIBERNATE", message).with_data(json!({ "summary": summary })));
         }
         self.journal("HIBERNATE_REQUESTED", Some(summary.clone()));
+        self.save_inventory("HIBERNATE_REQUESTED");
+        self.note_hibernate_requested(true);
         drop(guard);
         tracing::info!(%summary, "hibernación pedida desde NOVA");
         let me = Arc::clone(self);
@@ -243,6 +245,7 @@ impl Engine {
             let r = crate::quick_resume::blocking(move || svc.hibernate()).await.and_then(|r| r.map_err(|e| ApiError::new("HIBERNATE", e)));
             if let Err(e) = r {
                 tracing::warn!(error = %e.message, "Windows no hibernó");
+                me.note_hibernate_requested(false);
                 me.journal("HIBERNATE_FAILED", Some(json!({ "error": e.message })));
                 me.emit(Event::AgentNotice { level: "error".into(), message: format!("Windows no hibernó: {}", e.message) });
             }

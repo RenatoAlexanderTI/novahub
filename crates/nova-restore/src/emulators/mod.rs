@@ -108,6 +108,10 @@ pub fn sha256_file(path: &Path) -> std::io::Result<String> {
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
+pub fn sha256_bytes(b: &[u8]) -> String {
+    Sha256::digest(b).iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// Comprueba que el estado sigue intacto antes de cargarlo.
 pub fn verify_state(s: &SavedState) -> Result<(), String> {
     let p = PathBuf::from(&s.path);

@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { outcomeOf, stageOf, type EnterResult } from "../lib/focus";
+import { changesText, mismatchOf } from "../lib/qrx";
 import { NovaError, agentStatus, onAgentEvent, onNative, request } from "../lib/transport";
 import type { AgentInfo, Game, LaunchResult, LibraryAccounts, MetricsSnapshot, ProviderStatus, QuickResumeState } from "../lib/types";
 
@@ -77,6 +78,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [accounts, setAccounts] = useState<LibraryAccounts | null>(null);
   const [metrics, setMetrics] = useState<MetricsSnapshot | null>(null);
   const [qr, setQr] = useState<QuickResumeState | null>(null);
+  const qrRef = useRef(qr);
+  qrRef.current = qr;
   const qrTimer = useRef<number | undefined>(undefined);
   const [scanning, setScanning] = useState(false);
   const [history, setHistory] = useState<Route[]>([{ name: "home" }]);
@@ -168,7 +171,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return onAgentEvent(
       (ev) => {
         if (ev.kind === "library_changed") refresh();
-        if (ev.kind === "session_changed" || ev.kind === "library_changed") refreshQr();
+        if (ev.kind === "session_changed" || ev.kind === "library_changed" || ev.kind === "qrx_changed") refreshQr();
         if (ev.kind === "agent_notice") notify(ev.message, ev.level === "error" ? "error" : "info");
         if (ev.kind === "scan_started") setScanning(true);
         if (ev.kind === "scan_finished") {
@@ -259,6 +262,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       } catch (e) {
         if (e instanceof NovaError && e.code === "CONFIRM_QR0") {
           setConfirm({ title: "El juego actual no se puede suspender", body: e.message, accept: `Abrir ${g.name}`, run: again });
+          return { outcome: "none" };
+        }
+        const env = mismatchOf(e);
+        const saved = qrRef.current?.sessions.find((s) => s.game_id === g.id && s.state === "SAVED");
+        if (env?.canAccept && saved) {
+          // El juego o su emulador cambiaron desde que se guardó: decide el usuario.
+          setConfirm({
+            title: `${g.name} ha cambiado desde que se guardó`,
+            body: `${changesText(env.changes)}\n\nEl estado puede no cargar bien. Si lo intentas, el archivo guardado no se modifica.`,
+            accept: "Reanudar de todas formas",
+            run: async () => {
+              await request({ method: "session_accept_environment", params: { id: saved.id } });
+              await again();
+            },
+          });
           return { outcome: "none" };
         }
         const c = e instanceof NovaError ? e.data?.close_candidate : undefined;

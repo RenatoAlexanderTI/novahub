@@ -39,7 +39,95 @@ export type FailureKind = "LOST" | "LOST_REBOOT" | "RESTORE_FAILED" | "CORRUPT";
 export type ResumeStage =
   | "SUSPENDED" | "RESUMING" | "PROCESS_RESUMED" | "WINDOW_DISCOVERY" | "WINDOW_RESTORING"
   | "FOCUS_REQUESTED" | "FOREGROUND_CONFIRMED" | "BACKGROUND_ACTIVE" | "NO_WINDOW" | "RESUME_FAILED";
-export type SessionAction = "resume" | "suspend" | "close" | "discard" | "focus" | "force_close" | "cancel_wait";
+export type SessionAction = "resume" | "suspend" | "close" | "discard" | "focus" | "force_close" | "cancel_wait" | "save_state";
+
+// ---------------------------------------------------------------- NOVA QR-X
+
+/** Estado formal del motor (nova-core::qrx::QrxState). */
+export type QrxState =
+  | "DISCOVERED" | "RUNNING" | "SUSPENDING" | "SUSPENDED" | "RESUMING" | "RESTORING" | "CLOSING" | "CLOSED" | "INCOMPATIBLE"
+  | "SUSPEND_FAILED" | "RESUME_FAILED" | "LOST" | "LOST_REBOOT" | "CHECKPOINT_CORRUPTED" | "ENVIRONMENT_MISMATCH" | "RECOVERY_REQUIRED";
+/** Mecanismo real de continuidad. QR1_S4: en memoria y conservado por una hibernación comprobada. */
+export type QrxMechanism = "QR0" | "QR1" | "QR1_S4" | "QRE";
+/** Dónde está la partida ahora mismo. */
+export type Persistence = "NONE" | "MEMORY" | "DISK";
+export type SurvivesKind = "SWITCH" | "SLEEP" | "HIBERNATE" | "SHUTDOWN" | "REBOOT";
+export type QrxFaultKind = "SUSPEND_FAILED" | "RECOVERY_REQUIRED";
+export type ResumeHealth = "HEALTHY" | "UNCONFIRMED" | "NOT_RESPONDING" | "NO_WINDOW" | "GONE";
+export type CycleStatus = "PENDING" | "AWAITING_USER" | "PASSED" | "FAILED";
+export type S4Level = "UNTESTED" | "IN_PROGRESS" | "VALIDATED" | "FAILED";
+
+export interface S4Summary { level: S4Level; streak: number; required: number; passed: number; failed: number }
+export interface ResumeSignals { same_process: boolean; window_expected: boolean; window: boolean; responsive: boolean | null; rendering: boolean | null }
+export interface EnvironmentChange { what: string; severity: string; message: string }
+
+/** Proyección de QR-X sobre una sesión. */
+export interface SessionQrx {
+  state: QrxState;
+  mechanism: QrxMechanism;
+  persistence: Persistence;
+  survives: SurvivesKind[];
+  paused_secs: number | null;
+  health: { health: ResumeHealth; signals: ResumeSignals; at: number } | null;
+  s4_cycle: { id: number; status: CycleStatus } | null;
+  s4: S4Summary | null;
+  environment: { status: "SAME" | "UNKNOWN" | "CHANGED" | "INCOMPATIBLE"; changes: EnvironmentChange[] } | null;
+  saved_states: number;
+}
+
+/** Estado guardado en disco de un juego de emulador. NAMED lo guardó el usuario; nunca se borra solo. */
+export interface SavedStateRow {
+  id: string;
+  game_id: string | null;
+  game_name: string;
+  name: string;
+  kind: "NAMED" | "AUTO" | "BACKUP";
+  adapter: string;
+  rel_path: string;
+  bytes: number;
+  sha256: string;
+  slot: number;
+  created_at: number;
+}
+
+/** Un ciclo de hibernación de un juego (protocolo S4). Las cifras son mediciones del agente. */
+export interface S4Cycle {
+  id: number;
+  game_id: string;
+  session_id: string | null;
+  at: number;
+  status: CycleStatus;
+  data: {
+    hibernations?: number;
+    survived?: boolean;
+    concurrent?: number;
+    pid_before?: number | null;
+    pid_after?: number | null;
+    process?: string | null;
+    ram_before?: number | null;
+    ram_after?: number | null;
+    vram_before?: number | null;
+    vram_after?: number | null;
+    resume_ms?: number | null;
+    health?: ResumeHealth | null;
+    signals?: ResumeSignals | null;
+    failure?: string | null;
+    user?: { image: boolean; audio: boolean; input: boolean; note: string | null; at: number } | null;
+  };
+}
+
+export interface QrxGame {
+  game_id: string;
+  tier: SessionTier;
+  note: string | null;
+  emulator: string | null;
+  persistence: Persistence;
+  survives: SurvivesKind[];
+  s4: S4Summary;
+  cycles: S4Cycle[];
+  states: SavedStateRow[];
+  autosave_minutes: number;
+}
 
 export interface SessionBadge { session_id: string; tier: SessionTier; state: SessionState }
 
@@ -97,6 +185,9 @@ export interface Session {
   /** Continuidad ante suspensión/hibernación/apagado de Windows (QR-S). */
   continuity?: Continuity | null;
   continuity_at?: number | null;
+  /** Fallo de la última operación que dejó el juego en marcha. */
+  fault?: QrxFaultKind | null;
+  qrx?: SessionQrx | null;
 }
 
 export type Continuity = "SYSTEM_SUSPENDED" | "PRESERVED" | "LOST" | "RECOVERY_FAILED";
@@ -462,6 +553,18 @@ export type NovaRequest =
   | { method: "qr_set_resource_profile"; params: { profile: ResourceProfile } }
   | { method: "qr_set_never"; params: { game_id: string; never: boolean } }
   | { method: "qr_set_window_mode"; params: { game_id: string; mode: WindowMode } }
+  | { method: "qrx_game"; params: { game_id: string } }
+  | { method: "s4_confirm"; params: { cycle_id: number; image: boolean; audio: boolean; input: boolean; note: string | null } }
+  | { method: "session_accept_environment"; params: { id: string } }
+  | { method: "state_save"; params: { session_id: string; name: string } }
+  | { method: "state_restore"; params: { id: string; accept_environment: boolean } }
+  | { method: "state_rename"; params: { id: string; name: string } }
+  | { method: "state_delete"; params: { id: string; confirm: boolean } }
+  | { method: "qre_set_autosave"; params: { minutes: number } }
+  | { method: "gpu_lab_state" }
+  | { method: "gpu_lab_set_policy"; params: { mode: GpuLabMode; real_games: boolean } }
+  | { method: "gpu_lab_run"; params: { mode: GpuLabMode; session_id: string | null; full_vram: boolean; confirm: boolean } }
+  | { method: "gpu_lab_cancel" }
   | { method: "power_state" }
   | { method: "volume_get" }
   | { method: "volume_set"; params: { level?: number; delta?: number; muted?: boolean } }
@@ -475,6 +578,67 @@ export type NovaRequest =
   | { method: "pad_combo_config" }
   | { method: "pad_combo_set"; params: { combo: { enabled: boolean; buttons: number; hold_ms: number; action: "HUB" | "SWITCHER" } } };
 
+// ---------------------------------------------------------------- Laboratorio de VRAM (nova-gpulab)
+
+export type GpuLabMode = "DISABLED" | "PASSIVE" | "CONTROLLED";
+export type GpuLabPhase = "BEFORE" | "SUSPENDED" | "RAMP" | "HOLD" | "RELEASED" | "RESUMED" | "OBSERVE";
+
+interface GpuProcessMem { dedicated: number; shared: number; committed: number | null }
+interface GpuBudget { local: { budget: number; current_usage: number; available_for_reservation: number; current_reservation: number } }
+interface GpuAdapter { index: number; name: string; dedicated_video_memory: number; shared_system_memory: number; driver: string | null; software: boolean }
+
+export interface GpuLabSample {
+  t_ms: number;
+  phase: GpuLabPhase;
+  adapter: GpuProcessMem | null;
+  /** Proceso observado. */
+  target: GpuProcessMem | null;
+  lab: GpuProcessMem | null;
+  budget: GpuBudget | null;
+  experimental: number;
+  ram_available: number | null;
+}
+
+export interface GpuLabReport {
+  id: string;
+  started_at_ms: number;
+  /** Tarjeta simulada en una prueba: nunca es una medición. */
+  simulated: boolean;
+  mode: GpuLabMode;
+  target: string;
+  adapter: GpuAdapter | null;
+  phases: {
+    phase: GpuLabPhase;
+    adapter_dedicated: number | null;
+    target_dedicated: number | null;
+    target_shared: number | null;
+    lab_dedicated: number | null;
+    budget: number | null;
+  }[];
+  pressure: { message: string; peak_bytes: number; released: boolean } | null;
+  recovery: { resume_ms: number | null; vram_back_ms: number | null; content_intact: boolean | null; device_ok: boolean | null } | null;
+  verdict: {
+    outcome: "SUCCESS" | "PARTIAL" | "NO_EFFECT" | "INCONCLUSIVE" | "ERROR";
+    confidence: "LOW" | "MEDIUM" | "HIGH";
+    reasons: string[];
+    displaced_bytes: number | null;
+  };
+  samples: GpuLabSample[];
+}
+
+export interface GpuLabState {
+  policy: GpuLabMode;
+  real_games: boolean;
+  /** El ejecutable del laboratorio está junto al agente. */
+  available: boolean;
+  info: { adapters: GpuAdapter[]; selected: number | null; budget: GpuBudget | null; memory: GpuProcessMem | null; os: string } | null;
+  error: string | null;
+  running: { mode: GpuLabMode; phase: GpuLabPhase | null; samples: GpuLabSample[] } | null;
+  limits: { max_bytes: number; min_free_vram: number };
+  last: GpuLabReport | null;
+  reports_dir: string;
+}
+
 export type NovaEvent =
   | { kind: "library_changed" }
   | { kind: "scan_started" }
@@ -482,6 +646,8 @@ export type NovaEvent =
   | { kind: "library_accounts_changed"; accounts: AccountStatus[] }
   | { kind: "game_launched"; id: string }
   | { kind: "session_changed"; id: string }
+  | { kind: "qrx_changed"; game_id: string }
+  | { kind: "gpu_lab_changed" }
   | { kind: "switcher_requested" }
   | { kind: "hub_requested" }
   | { kind: "agent_notice"; level: string; message: string }

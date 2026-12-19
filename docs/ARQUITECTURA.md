@@ -344,3 +344,24 @@ Plan, investigación y clasificación de alternativas en
 - **Calidad**: CI en `.github/workflows/ci.yml`, `rustfmt.toml`, E2E `scripts/e2e-browser.mjs`,
   laboratorio de energía `scripts/verify-power.ps1`.
 
+## 16. NOVA QR-X Engine e interfaz 4.0 (2026-12-18)
+
+- **QR-X** une QR1, la continuidad al hibernar y QRE bajo una máquina de estados pública, con
+  inventario de seguridad, huella del entorno, validación tras reanudar y estados guardados:
+  [arquitectura](QR-X-ENGINE-ARCHITECTURE.md) e [implementación](QR-X-ENGINE-IMPLEMENTATION.md).
+- **Base de datos:** migración v10 (`sessions.qrx_fault`, `s4_cycles`, `saved_states`).
+- **IPC:** `qrx_game`, `s4_confirm`, `session_accept_environment`, `state_save`, `state_restore`,
+  `state_rename`, `state_delete`, `qre_set_autosave`; evento `qrx_changed`.
+- **Interfaz 4.0 «Aurora»:** [QR-X-UI-ARCHITECTURE.md](QR-X-UI-ARCHITECTURE.md).
+- **Pendiente de equipo real:** [validación con hibernación](QR-X-S4-VALIDATION.md) y
+  [matriz de compatibilidad](QR-X-COMPATIBILITY-MATRIX.md).
+
+## 17. Laboratorio de VRAM (2026-12-18, experimental)
+
+- Mide si Windows saca de la tarjeta la VRAM de un proceso suspendido. Desactivado de fábrica; Quick
+  Resume no lo usa. [Arquitectura](QRX_GPU_PRESSURE_ARCHITECTURE.md).
+- **Proceso aparte** `nova-gpu-lab`; el agente solo lo abre, lo lee y lo cancela.
+- **IPC:** `gpu_lab_state`, `gpu_lab_set_policy`, `gpu_lab_run`, `gpu_lab_cancel`; evento
+  `gpu_lab_changed`. Sin migraciones.
+- **Sin demostrar:** que Windows mueva esa memoria
+  ([mediciones](QRX_GPU_PRESSURE_BENCHMARKS.md)).

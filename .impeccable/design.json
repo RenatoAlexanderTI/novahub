@@ -1,126 +1,86 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-03T13:58:34.491947Z",
-  "title": "Design System: NOVA HUB",
+  "generatedAt": "2026-12-18T00:00:00Z",
+  "title": "Design System: NOVA HUB 4.0 Aurora",
   "extensions": {
     "colorMeta": {
       "starlight": {
         "role": "primary",
-        "displayName": "Starlight",
-        "canonical": "#fff1d6",
-        "tonalRamp": [
-          "#3a3222",
-          "#5e5238",
-          "#837350",
-          "#a8956a",
-          "#cbb588",
-          "#e6d3ab",
-          "#f6e6c4",
-          "#fff8ea"
-        ]
+        "displayName": "White",
+        "canonical": "#ffffff"
       },
       "nova": {
         "role": "primary",
-        "displayName": "H-alpha Rose",
-        "canonical": "#ff5a7e",
-        "tonalRamp": [
-          "#3d0b17",
-          "#66132a",
-          "#91203e",
-          "#bb3053",
-          "#e44468",
-          "#ff5a7e",
-          "#ff8aa3",
-          "#ffc2cf"
-        ]
+        "displayName": "Aurora Green",
+        "canonical": "#74dd95"
       },
-      "ok-oiii": {
+      "mem": {
         "role": "secondary",
-        "displayName": "OIII Teal",
-        "canonical": "#4fe0c3"
+        "displayName": "Memory Blue",
+        "canonical": "#8cc8ff"
       },
-      "warn-sodium": {
+      "disk": {
         "role": "secondary",
-        "displayName": "Sodium Amber",
-        "canonical": "#ffb547"
+        "displayName": "Disk Violet",
+        "canonical": "#c5a9ff"
+      },
+      "warn": {
+        "role": "secondary",
+        "displayName": "Amber",
+        "canonical": "#ffc163"
       },
       "bad": {
         "role": "tertiary",
-        "displayName": "Flare Red",
-        "canonical": "#ff6b57"
+        "displayName": "Coral Red",
+        "canonical": "#ff8577"
       },
       "sky-0": {
         "role": "neutral",
-        "displayName": "Deep Sky",
-        "canonical": "#04060d",
-        "tonalRamp": [
-          "#04060d",
-          "#080c19",
-          "#0e1428",
-          "#161e3a",
-          "#202a4d",
-          "#2e3a63",
-          "#4a5683",
-          "#7a84ab"
-        ]
+        "displayName": "Graphite",
+        "canonical": "#0b0d0e"
       }
     },
     "typographyMeta": {
       "display": {
-        "displayName": "Atlas Display",
-        "purpose": "Projected game titles on Home and detail."
+        "displayName": "Game title",
+        "purpose": "Hero title when the game has no logo."
       },
-      "catalog": {
-        "displayName": "Catalog line",
-        "purpose": "Source · state · time, directly under a display title."
+      "title": {
+        "displayName": "Section title",
+        "purpose": "Rows and panels. Sentence case."
       },
-      "label": {
-        "displayName": "Row title",
-        "purpose": "Row and pane headings."
+      "small": {
+        "displayName": "Facts",
+        "purpose": "Facts separated by space, never by middle dots."
       }
     },
     "shadows": [
       {
-        "name": "lift",
-        "value": "0 18px 40px -16px rgba(0,0,0,0.75), 0 4px 10px -4px rgba(0,0,0,0.5)",
-        "purpose": "Covers at rest."
+        "name": "pop",
+        "value": "0 28px 80px -20px rgba(0,0,0,0.85)",
+        "purpose": "Dialogs, menus and the overlay."
       },
       {
         "name": "focus-lift",
-        "value": "0 26px 50px -18px rgba(0,0,0,0.85), 0 0 0 1px rgba(255,241,214,0.25)",
+        "value": "0 22px 48px -16px rgba(0,0,0,0.8)",
         "purpose": "Focused cover."
-      },
-      {
-        "name": "pop",
-        "value": "0 30px 80px -24px rgba(0,0,0,0.85)",
-        "purpose": "Dialogs."
       }
     ],
     "motion": [
       {
-        "name": "ease-out",
-        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
-        "purpose": "Every transition; exponential, no bounce."
+        "name": "t-tile",
+        "value": "300ms",
+        "purpose": "Square tile opens to 16:9."
       },
       {
-        "name": "t-fast",
-        "value": "140ms",
-        "purpose": "Hover and colour changes."
+        "name": "backdrop",
+        "value": "620ms",
+        "purpose": "Art crossfade."
       },
       {
-        "name": "t-med",
-        "value": "260ms",
-        "purpose": "Cover lift and the flare."
-      },
-      {
-        "name": "t-slow",
-        "value": "520ms",
-        "purpose": "Hero entrance."
-      },
-      {
-        "name": "t-dome",
-        "value": "700ms",
-        "purpose": "Dome art crossfade."
+        "name": "t-press",
+        "value": "100-160ms",
+        "purpose": "Press feedback."
       }
     ],
     "breakpoints": [
@@ -138,108 +98,44 @@
       }
     ]
   },
-  "components": [
-    {
-      "name": "Star Button",
-      "kind": "button",
-      "refersTo": "button-star",
-      "description": "The single primary action on a screen.",
-      "html": "<button class=\"ds-btn-star\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"currentColor\"><path d=\"M7 4v16l13-8z\"/></svg>Jugar</button>",
-      "css": ".ds-btn-star{display:inline-flex;align-items:center;gap:9px;height:42px;padding:0 18px;border-radius:999px;border:0;background:#fff1d6;color:#17120a;font:700 14.5px 'Geist Variable',system-ui,sans-serif;transition:background 140ms,transform 140ms cubic-bezier(.16,1,.3,1)}.ds-btn-star:hover{background:#fff8ea}.ds-btn-star:active{transform:scale(.97)}.ds-btn-star:focus-visible{outline:2px solid #fff1d6;outline-offset:4px}"
-    },
-    {
-      "name": "Glass Button",
-      "kind": "button",
-      "refersTo": "button-glass",
-      "description": "Secondary actions laid over art.",
-      "html": "<button class=\"ds-btn-glass\">Suspender</button>",
-      "css": ".ds-btn-glass{height:42px;padding:0 18px;border-radius:999px;background:rgba(8,12,26,.62);border:1px solid rgba(214,224,255,.18);color:#eef0fb;font:600 14.5px 'Geist Variable',system-ui,sans-serif;transition:background 140ms}.ds-btn-glass:hover{background:rgba(22,30,58,.85)}.ds-btn-glass:focus-visible{outline:2px solid #fff1d6;outline-offset:4px}"
-    },
-    {
-      "name": "Tabs",
-      "kind": "nav",
-      "refersTo": "tab",
-      "description": "Top bar sections, switched with LB/RB.",
-      "html": "<nav class=\"ds-tabs\"><a class=\"ds-tab\" aria-current=\"page\">Inicio</a><a class=\"ds-tab\">Biblioteca</a><a class=\"ds-tab\">Quick Resume <span class=\"ds-count\">2</span></a></nav>",
-      "css": ".ds-tabs{display:flex;gap:6px;background:#04060d;padding:12px}.ds-tab{position:relative;display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 16px;border-radius:999px;font:600 15px 'Geist Variable',system-ui,sans-serif;color:#b2b8d6}.ds-tab:hover{color:#eef0fb}.ds-tab[aria-current=page]{color:#eef0fb;background:rgba(214,224,255,.08)}.ds-tab[aria-current=page]::after{content:'';position:absolute;left:50%;bottom:-4px;width:5px;height:5px;margin-left:-2.5px;border-radius:50%;background:#ff5a7e}.ds-count{min-width:20px;height:20px;padding:0 6px;display:inline-grid;place-items:center;border-radius:999px;font-size:11.5px;font-weight:700;background:#ff5a7e;color:#23050d}"
-    },
-    {
-      "name": "Search",
-      "kind": "input",
-      "refersTo": "search",
-      "description": "Library search pill.",
-      "html": "<label class=\"ds-search\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><circle cx=\"11\" cy=\"11\" r=\"7\"/><path d=\"m20 20-3.5-3.5\"/></svg><input placeholder=\"Buscar en la biblioteca\"></label>",
-      "css": ".ds-search{display:flex;align-items:center;gap:10px;width:320px;height:42px;padding:0 14px;border-radius:999px;border:1px solid rgba(214,224,255,.18);background:rgba(8,12,26,.62);color:#8b92b6}.ds-search:focus-within{border-color:#fff1d6}.ds-search input{flex:1;border:0;background:transparent;outline:none;color:#eef0fb;font:400 15px 'Geist Variable',system-ui,sans-serif}"
-    },
-    {
-      "name": "Cover Tile",
-      "kind": "card",
-      "refersTo": "tile-art",
-      "description": "2:3 game cover with state chip; lifts, rings and flares on focus.",
-      "html": "<button class=\"ds-tile\"><span class=\"ds-art\"><span class=\"ds-chip\"><i></i>Suspendido</span><span class=\"ds-flare\"></span></span><span class=\"ds-name\">Hollow Orbit</span></button>",
-      "css": ".ds-tile{display:grid;gap:4px;width:180px;background:none;border:0;text-align:left;color:#eef0fb;font:600 15px 'Geist Variable',system-ui,sans-serif}.ds-art{position:relative;aspect-ratio:2/3;border-radius:10px;background:linear-gradient(160deg,#3b3f86,#a2507c);box-shadow:0 18px 40px -16px rgba(0,0,0,.75);outline:2px solid transparent;outline-offset:4px;transition:transform 260ms cubic-bezier(.16,1,.3,1)}.ds-tile:focus-visible{outline:none}.ds-tile:focus-visible .ds-art{transform:translateY(-6px) scale(1.05);outline-color:#fff1d6}.ds-chip{position:absolute;left:8px;bottom:8px;display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;background:rgba(4,6,13,.82);font-size:12px}.ds-chip i{width:6px;height:6px;border-radius:50%;background:#ff5a7e}.ds-flare{position:absolute;top:-13px;left:-13px;width:30px;height:30px;background:#ff5a7e;clip-path:polygon(50% 0,56% 44%,100% 50%,56% 56%,50% 100%,44% 56%,0 50%,44% 44%);transform:scale(0);transition:transform 260ms cubic-bezier(.16,1,.3,1)}.ds-tile:focus-visible .ds-flare{transform:scale(1)}"
-    },
-    {
-      "name": "Quick Access Legend",
-      "kind": "custom",
-      "refersTo": "panel",
-      "description": "One ruled strip of shortcut entries with live readings.",
-      "html": "<nav class=\"ds-legend\"><button><b>Biblioteca</b><span>8 juegos · 8 instalados</span></button><button><b>Quick Resume</b><span>2 en memoria</span></button></nav>",
-      "css": ".ds-legend{display:grid;grid-template-columns:repeat(2,1fr);border-top:1px solid rgba(214,224,255,.09);border-bottom:1px solid rgba(214,224,255,.09);background:#04060d}.ds-legend button{display:grid;gap:6px;padding:18px 22px 20px;background:none;border:0;text-align:left;border-radius:10px}.ds-legend button+button{border-left:1px solid rgba(214,224,255,.09)}.ds-legend button:hover{background:rgba(214,224,255,.04)}.ds-legend button:focus-visible{outline:2px solid #fff1d6;outline-offset:-2px}.ds-legend b{font:650 16px 'Geist Variable',system-ui,sans-serif;color:#eef0fb}.ds-legend span{font:400 13.5px 'Geist Variable',system-ui,sans-serif;color:#b2b8d6}"
-    }
-  ],
+  "components": [],
   "narrative": {
-    "northStar": "The Planetarium at Showtime",
-    "overview": "NOVA is watched from a couch or a desk, at night, on a big screen two or three metres away, with a controller in hand. The room is dark, so the interface is a dome of deep sky. The game you were last playing is projected across it full-bleed, and whatever holds focus lights up like a new star: a four-point flare in NOVA's rose blooms at its corner and a warm starlight ring settles around it. Everything else stays quiet so the game's own art carries the screen.\n\nThe structure is a star atlas. A faint celestial graticule (curved right-ascension and declination lines, a dashed ecliptic) is the horizon between the projection and the rows. Titles are set in the widest cut of Archivo like the lettering on an atlas plate. Catalog lines sit directly beneath them as tracked small capitals (source · state · time). Reading text is Geist. Surfaces are night-sky panes with a hairline edge of starlight, never stacks of frosted glass.\n\nDensity follows the mode. Home and the game detail are projection: the art leads. Biblioteca, Quick Resume and Ajustes are operating rooms: scannable rows, honest numbers, every action one press away. NOVA does not imitate a console vendor's dashboard. It refuses the category default of rounded app tiles over a blurred wallpaper with one brand-coloured ring.",
+    "northStar": "The light around the game",
+    "overview": "The selected game's art fills the room; NOVA is the light around it and says exactly where each paused game lives.",
     "keyCharacteristics": [
-      "A deep blue-black dome; the selected game's art is crossfaded across it.",
-      "A celestial graticule as the structural horizon.",
-      "Wide Archivo display lettering with a tracked catalog line under it.",
-      "Starlight warm-white for the one primary action and for the focus ring.",
-      "H-alpha rose for NOVA's own emission: active states, counts and the flare.",
-      "Exponential ease-out, transform and opacity only, nothing bounces, everything can be switched off."
+      "Full-bleed game art",
+      "Graphite surfaces tinted by the art",
+      "Square tiles that open to 16:9",
+      "White primary action and focus",
+      "Blue for memory, violet for disk, always with icon and words"
     ],
     "rules": [
       {
-        "name": "The One Star Rule",
-        "body": "Each screen has exactly one starlight-filled button: the action the player most likely wants. Everything else is a default, glass or quiet button.",
-        "section": "colors"
+        "name": "The One White Rule",
+        "body": "One white-filled button per screen."
       },
       {
-        "name": "The Emission Rule",
-        "body": "Rose, teal and amber are states, not decoration. A colour that appears without a state behind it is a defect.",
-        "section": "colors"
+        "name": "The Two Homes Rule",
+        "body": "Memory and disk never share a colour, icon or word."
       },
       {
-        "name": "The Under-the-Title Rule",
-        "body": "Catalog information goes beneath the title it describes, never above it. Nothing labels a heading from above.",
-        "section": "typography"
+        "name": "The Borrowed Colour Rule",
+        "body": "The art's tint only touches surfaces."
       },
       {
-        "name": "The No-Effects Rule",
-        "body": "No text shadows, gradient text or outlines on display type. Contrast comes from the dome's dark left side.",
-        "section": "typography"
-      },
-      {
-        "name": "The Held-Up Rule",
-        "body": "Only things you can pick (covers, dialogs) cast shadows. Panes, bars and buttons stay flat on the sky.",
-        "section": "elevation"
+        "name": "The State Rule",
+        "body": "No colour without a state behind it."
       }
     ],
     "dos": [
-      "**Do** project the selected game's real art across the dome, falling back to its cover (blurred) and then to a hue drawn from its name.",
-      "**Do** keep exactly one starlight-filled action per screen (The One Star Rule).",
-      "**Do** set catalog information under the title as tracked small caps: source · state · time.",
-      "**Do** keep motion to transform and opacity with `cubic-bezier(0.16, 1, 0.3, 1)`, and honour `prefers-reduced-motion` plus the Rendimiento switch.",
-      "**Do** show \"no medible\" or \"no disponible\" when the agent cannot measure something; never fill the gap with a plausible number."
+      "Say when something was not measured.",
+      "Keep text at 4.5:1 or better.",
+      "Give each empty state a next step."
     ],
     "donts": [
-      "**Don't** put a label above a heading (eyebrow/kicker); row titles are the headings.",
-      "**Don't** build sections from same-size cards with a big number and a small label; use rows, panes or the legend strip.",
-      "**Don't** add text shadows, gradient text or glow to display type.",
-      "**Don't** use frosted-glass blur stacks; panes are translucent sky with a hairline edge.",
-      "**Don't** let anything bounce or overshoot, including the flare.",
-      "**Don't** copy a console vendor's dashboard: no rounded app-tile grid over a blurred wallpaper with a single brand ring."
+      "Show RAM or VRAM for a session on disk.",
+      "Write a colour in a component.",
+      "Copy a console vendor's logo, icons or sounds."
     ]
   }
 }

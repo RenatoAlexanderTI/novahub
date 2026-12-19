@@ -28,18 +28,18 @@ function capitalize(s: string) {
 
 /** Color de identificación por origen (punto de la etiqueta, nunca logos de marca). */
 export const SOURCE_META: Record<SourceKind, { label: string; hue: string }> = {
-  STEAM: { label: "STEAM", hue: "#6FB7E8" },
-  EPIC: { label: "EPIC GAMES", hue: "#D9DEE7" },
-  XBOX: { label: "XBOX", hue: "#5DC26A" },
+  STEAM: { label: "Steam", hue: "#6FB7E8" },
+  EPIC: { label: "Epic Games", hue: "#D9DEE7" },
+  XBOX: { label: "Xbox", hue: "#5DC26A" },
   GOG: { label: "GOG", hue: "#B98BEA" },
-  BATTLE_NET: { label: "BATTLE.NET", hue: "#4FA8FF" },
-  UBISOFT: { label: "UBISOFT", hue: "#5A8DFF" },
+  BATTLE_NET: { label: "Battle.net", hue: "#4FA8FF" },
+  UBISOFT: { label: "Ubisoft", hue: "#5A8DFF" },
   EA: { label: "EA", hue: "#FF6E6E" },
-  RIOT: { label: "RIOT", hue: "#FF5A4E" },
-  ROCKSTAR: { label: "ROCKSTAR", hue: "#F5C842" },
-  AMAZON: { label: "AMAZON", hue: "#4DC3C7" },
-  ITCH: { label: "ITCH.IO", hue: "#FF7A85" },
-  CUSTOM: { label: "CUSTOM", hue: "#FFB23F" },
+  RIOT: { label: "Riot", hue: "#FF5A4E" },
+  ROCKSTAR: { label: "Rockstar", hue: "#F5C842" },
+  AMAZON: { label: "Amazon", hue: "#4DC3C7" },
+  ITCH: { label: "itch.io", hue: "#FF7A85" },
+  CUSTOM: { label: "Personalizado", hue: "#FFB23F" },
 };
 
 export const ALL_SOURCES = Object.keys(SOURCE_META) as SourceKind[];
@@ -64,7 +64,7 @@ export const installable = (g: Pick<Game, "install_state" | "source">) => g.inst
 /** Texto del estado de instalación, con progreso o petición pendiente. */
 export function installText(g: Game): string {
   if (g.install_requested_at && g.install_state === "NOT_INSTALLED") return `Esperando a ${g.source === "EPIC" ? "Epic Games Launcher" : "Steam"}`;
-  if ((g.install_state === "INSTALLING" || g.install_state === "UPDATING") && g.progress != null) return `${INSTALL_LABEL[g.install_state]} · ${g.progress} %`;
+  if ((g.install_state === "INSTALLING" || g.install_state === "UPDATING") && g.progress != null) return `${INSTALL_LABEL[g.install_state]} ${g.progress} %`;
   return INSTALL_LABEL[g.install_state];
 }
 
@@ -82,7 +82,7 @@ export function originText(g: Game): string | null {
     case "OWNED":
       return "Tuyo";
     case "FAMILY_SHARED":
-      return g.loan_ended_at ? "Steam Families · préstamo no disponible" : "Steam Families · préstamo";
+      return g.loan_ended_at ? "Steam Families, préstamo no disponible" : "Steam Families, préstamo";
     case "UNKNOWN":
       return "Sin determinar";
     default:

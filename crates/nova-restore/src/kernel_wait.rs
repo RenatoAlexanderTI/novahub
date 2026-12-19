@@ -23,8 +23,16 @@
 //! 10. todo lo anterior se mantiene durante al menos [`MIN_OBSERVATION_MS`] (≥ 2 muestras).
 //!
 //! Además, como límite de alcance: como mucho [`MAX_PENDING_TOTAL`] hilos pendientes en todo el
-//! árbol y, en cada proceso, como mucho 1 de cada [`MAX_PENDING_SHARE`] de sus hilos. Un proceso
-//! con la mayoría de sus hilos sin suspender no es «casi suspendido»: se rechaza.
+//! árbol; en el proceso principal del juego (el último del árbol, ordenado hojas → raíz), como
+//! mucho 1 de cada [`MAX_PENDING_SHARE`] de sus hilos, y en cada proceso auxiliar como mucho 1 de
+//! cada [`MAX_PENDING_SHARE_AUX`]. Un proceso con la mayoría de sus hilos sin suspender no es
+//! «casi suspendido»: se rechaza.
+//!
+//! Por qué los auxiliares tienen más margen: el reportador de fallos `crs-handler.exe` de los
+//! juegos de PlayStation para PC tiene siempre 2 hilos en `Waiting/Executive`, y pocos hilos en
+//! total. Con Spider-Man: Miles Morales eran 2 de 11 (cabe en 1 de cada 4); con God of War, 2 de 7
+//! (`GoW.exe` 96/96 suspendido, medido 2 veces): con 1 de cada 4 se rechazaba un árbol que cumple
+//! todas las demás condiciones. El juego en sí conserva el límite estricto.
 //!
 //! Lo que no se puede leer (contador, detalle de hilos) **no** se da por bueno: el resultado es
 //! «verificación inconclusa» y la suspensión se deshace.
@@ -41,8 +49,10 @@ pub const MIN_OBSERVATION_MS: u64 = 300;
 pub const MIN_SAMPLES: usize = 2;
 /// Hilos pendientes como máximo en todo el árbol.
 pub const MAX_PENDING_TOTAL: usize = 4;
-/// En cada proceso: pendientes × MAX_PENDING_SHARE ≤ hilos del proceso.
+/// En el proceso principal: pendientes × MAX_PENDING_SHARE ≤ hilos del proceso.
 pub const MAX_PENDING_SHARE: usize = 4;
+/// En cada proceso auxiliar: pendientes × MAX_PENDING_SHARE_AUX ≤ hilos del proceso.
+pub const MAX_PENDING_SHARE_AUX: usize = 2;
 
 /// Motivos de espera aceptados para un hilo pendiente: esperas del núcleo de tipo `Executive`.
 /// Lista cerrada y basada en evidencia (es el único motivo observado en los casos reales). Los
@@ -138,7 +148,8 @@ fn kernel_wait(d: &ThreadDetail) -> bool {
     d.state == STATE_WAITING && ACCEPTED_WAIT_REASONS.contains(&d.wait_reason)
 }
 
-/// Evalúa la excepción. `pre`: foto previa a la suspensión (por TID). `tree`: PID del árbol.
+/// Evalúa la excepción. `pre`: foto previa a la suspensión (por TID). `tree`: PID del árbol en
+/// el orden de suspensión (hojas → raíz): el último es el proceso principal del juego.
 pub fn evaluate(pre: &HashMap<u32, PreThread>, tree: &[u32], samples: &[Sample]) -> Result<Vec<PendingThread>, Rejection> {
     // 10. Observación suficiente.
     if samples.len() < MIN_SAMPLES {
@@ -386,15 +397,17 @@ pub fn evaluate(pre: &HashMap<u32, PreThread>, tree: &[u32], samples: &[Sample])
             format!("{} hilos sin suspender (máximo {MAX_PENDING_TOTAL})", pending.len()),
         ));
     }
+    let main = tree.last().copied();
     for pid in tree {
         let total = last.threads.iter().filter(|t| t.detail.pid == *pid).count();
         let n = pending.iter().filter(|p| p.pid == *pid).count();
-        if n * MAX_PENDING_SHARE > total {
+        let (share, role) = if Some(*pid) == main { (MAX_PENDING_SHARE, "principal") } else { (MAX_PENDING_SHARE_AUX, "auxiliar") };
+        if n * share > total {
             return Err(Rejection::new(
                 "TOO_MANY_PENDING",
                 None,
                 Some(*pid),
-                format!("el proceso {pid} tiene {n} de {total} hilos sin suspender (máximo 1 de cada {MAX_PENDING_SHARE})"),
+                format!("el proceso {role} {pid} tiene {n} de {total} hilos sin suspender (máximo 1 de cada {share})"),
             ));
         }
     }
@@ -617,16 +630,52 @@ mod tests {
         assert_eq!(code(evaluate(&pre, &tree, &s2)), "USER_CPU");
     }
 
+    /// Árbol medido con God of War: `crs-handler.exe` (auxiliar, PID 18008) con 7 hilos, 2 en
+    /// Waiting/Executive; `GoW.exe` (principal, último del árbol) con 96 hilos, todos suspendidos.
+    fn god_of_war(pending: &[u32]) -> (HashMap<u32, PreThread>, Vec<SampledThread>) {
+        let mut ids: Vec<(u32, u32)> = (300..307).map(|t| (t, 18008)).collect();
+        ids.extend((400..496).map(|t| (t, 18268)));
+        let pre = pre_of(&ids);
+        let th = ids.iter().map(|(t, p)| if pending.contains(t) { kw(*t, *p, Some(1)) } else { ok(d(*t, *p)) }).collect();
+        (pre, th)
+    }
+
+    #[test]
+    fn small_auxiliary_crash_handler_is_accepted() {
+        let (pre, th) = god_of_war(&[305, 306]);
+        let r = evaluate(&pre, &[18008, 18268], &samples(&th, &[600, 750, 900])).unwrap();
+        assert_eq!(r.iter().map(|p| (p.pid, p.tid)).collect::<Vec<_>>(), vec![(18008, 305), (18008, 306)]);
+    }
+
+    #[test]
+    fn the_same_share_in_the_main_process_is_rejected() {
+        // Si el proceso de 7 hilos con 2 pendientes fuera el principal (último del árbol): 2 × 4 > 7.
+        let (pre, th) = god_of_war(&[305, 306]);
+        let e = evaluate(&pre, &[18268, 18008], &samples(&th, &[600, 900])).unwrap_err();
+        assert_eq!((e.code.as_str(), e.pid), ("TOO_MANY_PENDING", Some(18008)));
+        assert!(e.detail.contains("principal"), "{}", e.detail);
+    }
+
     #[test]
     fn scope_limits() {
-        // Proceso 1 (8 hilos) con 3 pendientes: 3 × 4 > 8.
+        // Proceso principal 2 (11 hilos) con 3 pendientes: 3 × 4 > 11.
         let (pre, tree, mut th) = base();
-        *th.iter_mut().find(|t| t.detail.tid == 21).unwrap() = ok(d(21, 2));
+        *th.iter_mut().find(|t| t.detail.tid == 22).unwrap() = kw(22, 2, Some(1));
+        let e = evaluate(&pre, &tree, &samples(&th, &[600, 900])).unwrap_err();
+        assert_eq!((e.code.as_str(), e.pid), ("TOO_MANY_PENDING", Some(2)));
+        // Proceso auxiliar 1 (8 hilos) con 3 pendientes: 3 × 2 ≤ 8, cabe; con 4 de 7, no (4 × 2 > 7).
+        let (pre, tree, mut th) = base();
+        for tid in [20, 21] {
+            *th.iter_mut().find(|t| t.detail.tid == tid).unwrap() = ok(d(tid, 2));
+        }
         for tid in [10, 11, 12] {
             *th.iter_mut().find(|t| t.detail.tid == tid).unwrap() = kw(tid, 1, Some(1));
         }
-        let e = evaluate(&pre, &tree, &samples(&th, &[600, 900])).unwrap_err();
-        assert_eq!((e.code.as_str(), e.pid), ("TOO_MANY_PENDING", Some(1)));
+        assert_eq!(evaluate(&pre, &tree, &samples(&th, &[600, 900])).unwrap().len(), 3);
+        let (pre, th) = god_of_war(&[300, 301, 302, 303]);
+        let e = evaluate(&pre, &[18008, 18268], &samples(&th, &[600, 900])).unwrap_err();
+        assert_eq!((e.code.as_str(), e.pid), ("TOO_MANY_PENDING", Some(18008)));
+        assert!(e.detail.contains("auxiliar"), "{}", e.detail);
         // Más de MAX_PENDING_TOTAL en el árbol.
         let mut ids: Vec<(u32, u32)> = (100..140).map(|t| (t, 3)).collect();
         ids.extend((200..240).map(|t| (t, 4)));

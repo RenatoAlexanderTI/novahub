@@ -3,7 +3,7 @@
 // Ningún componente dibuja su propio foco. Esta capa sigue al elemento enfocado (`[data-nav]`) y
 // toma su forma real: su rectángulo (con la elevación y la escala que ya tenga), su radio y el
 // tipo de elemento (`data-nav-kind`), que en `styles/focus.css` decide la separación del anillo,
-// el destello de las portadas y la etiqueta de los botones de solo icono. Ventajas frente a un
+// y la etiqueta de los botones de solo icono. Ventajas frente a un
 // contorno por componente:
 //
 // - Es idéntico en toda la app y no depende de estilos del navegador (outline, :focus-visible).
@@ -95,10 +95,10 @@ export function FocusRing() {
       inner.getAnimations().forEach((a) => a.cancel());
       inner.animate(
         [
-          { opacity: 0.35, transform: "scale(1.06)" },
+          { opacity: 0.4, transform: "scale(1.03)" },
           { opacity: 1, transform: "scale(1)" },
         ],
-        { duration: 220, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
+        { duration: 180, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
       );
     };
 
@@ -164,11 +164,7 @@ export function FocusRing() {
   return createPortal(
     <div ref={outer} className="focus-ring" data-on="false" aria-hidden>
       <div className="focus-ring__frame">
-        <div ref={box} className="focus-ring__box">
-          <svg className="focus-ring__flare" viewBox="0 0 24 24" aria-hidden>
-            <path d="M12 0C12.6 7.2 16.8 11.4 24 12C16.8 12.6 12.6 16.8 12 24C11.4 16.8 7.2 12.6 0 12C7.2 11.4 11.4 7.2 12 0Z" />
-          </svg>
-        </div>
+        <div ref={box} className="focus-ring__box" />
         <span ref={tip} className="focus-ring__tip" />
       </div>
     </div>,

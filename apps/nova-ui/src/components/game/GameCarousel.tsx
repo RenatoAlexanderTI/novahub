@@ -7,7 +7,7 @@ import { NavZone } from "../../nav";
  * abajo salen a la fila vecina; el motor desplaza la fila para que la tarjeta enfocada quede entera
  * a la vista. Los bordes se funden cuando hay más tarjetas fuera de la vista.
  */
-export function GameCarousel({ id, title, count, aside, variant = "cover", children }: { id: string; title: string; count?: number; aside?: ReactNode; variant?: "cover" | "wide"; children: ReactNode }) {
+export function GameCarousel({ id, title, count, aside, variant = "cover", children }: { id: string; title: string; count?: number; aside?: ReactNode; variant?: "cover" | "session"; children: ReactNode }) {
   return (
     <section className={`carousel carousel--${variant}`} aria-label={title}>
       <header className="carousel__head">

@@ -21,7 +21,7 @@ type ProviderFilter = "all" | SourceKind;
 type StateFilter = "all" | "installed" | "not-installed";
 
 const SORT_LABEL: Record<Sort, string> = { name: "Nombre", recent: "Última ejecución", added: "Fecha de incorporación", size: "Tamaño" };
-const STATE_LABEL: Record<StateFilter, string> = { all: "Todos los estados", installed: "Instalados", "not-installed": "No instalados" };
+const STATE_LABEL: Record<StateFilter, string> = { all: "Todos", installed: "Instalados", "not-installed": "No instalados" };
 const ACCOUNT_STATE_LABEL: Record<AccountStatus["state"], string> = {
   NOT_CONFIGURED: "Cuenta sin conectar",
   SYNCING: "Sincronizando",
@@ -278,7 +278,7 @@ export function LibraryView({ onAdd }: { onAdd: () => void }) {
               label="Proveedor"
               value={prov}
               onChange={setProv}
-              options={[{ v: "all" as ProviderFilter, label: "Todos los proveedores" }, ...categories.sources.map((s) => ({ v: s as ProviderFilter, label: ACCOUNT_NAME[s] ?? SOURCE_META[s].label }))]}
+              options={[{ v: "all" as ProviderFilter, label: "Todos" }, ...categories.sources.map((s) => ({ v: s as ProviderFilter, label: ACCOUNT_NAME[s] ?? SOURCE_META[s].label }))]}
               focusKey="lib:provider"
             />
             <Select<StateFilter> label="Estado" value={stateF} onChange={setStateF} options={(Object.keys(STATE_LABEL) as StateFilter[]).map((v) => ({ v, label: STATE_LABEL[v] }))} focusKey="lib:state" />
@@ -301,9 +301,8 @@ export function LibraryView({ onAdd }: { onAdd: () => void }) {
                   <span>
                     {a.state === "SYNCED" && a.count != null ? `${a.count} en la cuenta` : ACCOUNT_STATE_LABEL[a.state]}
                     {a.state === "SYNCED" && !a.verified ? " (caché del launcher)" : ""}
-                    {a.family?.state === "SYNCED" && a.family.count ? ` · ${a.family.count} de la familia` : ""}
+                    {a.family?.state === "SYNCED" && a.family.count ? `, ${a.family.count} de la familia` : ""}
                   </span>
-                  {a.state !== "SYNCED" && a.detail && <span className="libsync__detail">{a.detail}</span>}
                 </button>
               ))}
             </NavZone>

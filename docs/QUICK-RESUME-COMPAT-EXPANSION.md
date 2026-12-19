@@ -90,8 +90,10 @@ Geometry Dash y Sifu pasan la verificación normal en la primera o segunda lectu
    8. cambios de contexto sin cambios (`CONTEXT_SWITCHES`);
    9. ningún hilo nuevo sin suspender y ningún hilo verificado que deje de estarlo (`NEW_THREAD`, `VERIFIED_REGRESSED`);
    10. al menos 2 muestras y 300 ms entre la primera y la última (`TOO_FEW_SAMPLES`, `WINDOW_TOO_SHORT`).
-4. **Límite de alcance**: como mucho 4 hilos pendientes en el árbol y 1 de cada 4 hilos de un proceso
-   (`TOO_MANY_PENDING`). `crs-handler.exe`: 2 de 11.
+4. **Límite de alcance**: como mucho 4 hilos pendientes en el árbol; 1 de cada 4 hilos del proceso
+   principal del juego y 1 de cada 2 de un proceso auxiliar (`TOO_MANY_PENDING`). `crs-handler.exe`:
+   2 de 11 con Spider-Man: Miles Morales y 2 de 7 con God of War (2026-12-18: `GoW.exe` 96/96
+   suspendido; con el límite antiguo de 1 de cada 4 se rechazaba y el juego quedaba en QR0).
 5. Lista cerrada de motivos: solo los observados. Los de modo usuario (`UserRequest`, `DelayExecution`,
    `WrQueue`…) se rechazan: esos hilos sí atienden la suspensión. Para ampliar la lista hace falta
    evidencia de `suspend-diag`.

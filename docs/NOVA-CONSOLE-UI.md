@@ -1,5 +1,9 @@
 # NOVA — experiencia de consola
 
+> **Actualización (2026-12-18):** las pantallas y el aspecto se rediseñaron en NOVA 4.0. Para ellos vale
+> [QR-X-UI-ARCHITECTURE.md](QR-X-UI-ARCHITECTURE.md). Los controles, la combinación del mando, el sonido y
+> las preferencias de este documento siguen vigentes.
+
 Rediseño de la ventana principal (diciembre de 2026). El sistema visual está en [`/DESIGN.md`](../DESIGN.md). Este documento cubre el comportamiento: secciones, controles, la combinación del mando para abrir NOVA, NOVA Sound, preferencias y cómo probarlo.
 
 ## Secciones
@@ -61,7 +65,7 @@ La navegación detecta el último dispositivo usado (`data-input`): con ratón n
 - **Acento:** Nova (rosa, por defecto), Luz azul, Nebulosa (verde azulado) o Sodio (ámbar).
 - **Densidad:** cómoda o compacta.
 - **Movimiento:** completo, reducido o desactivado. Respeta `prefers-reduced-motion`; solo anima `transform` y `opacity` con salida exponencial.
-- **Fondo dinámico:** la cúpula sigue al juego enfocado; puede desactivarse en Rendimiento.
+- **Fondo dinámico:** el fondo y su tinte siguen al juego enfocado; puede desactivarse en Rendimiento.
 
 ## Cómo probarlo
 
@@ -75,7 +79,7 @@ La navegación detecta el último dispositivo usado (`data-input`): con ratón n
 - **Interfaz:**
   - `apps/nova-ui/src-tauri/src/pad.rs` (mando nativo), `lib/pad.ts`
   - `apps/nova-ui/src/App.tsx`
-  - `components/{TopBar,Dome,Tile}.tsx`
+  - `components/{TopBar,Backdrop}.tsx`
   - `views/{HomeView,LibraryView,GameDetailView,QuickResumeView,SettingsView}.tsx`
   - `state/{actions.ts,store.tsx}`
   - `hooks/{useGamepad,useSpatialNav}.ts`

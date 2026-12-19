@@ -29,8 +29,8 @@ function StatusLine({ a }: { a: AccountStatus }) {
       <p className="acct__state">
         {a.state === "SYNCED" ? <CheckCircle2 size={16} /> : bad ? <ShieldAlert size={16} /> : null}
         <strong>{STATE_TEXT[a.state]}</strong>
-        {a.count != null && <span>· {a.count} juegos</span>}
-        {a.synced_at && <span>· {relative(a.synced_at).toLowerCase()}</span>}
+        {a.count != null && <span>{a.count} juegos</span>}
+        {a.synced_at && <span>{relative(a.synced_at).toLowerCase()}</span>}
       </p>
       {a.detail && <p className="setting__hint">{a.detail}</p>}
       <p className="setting__hint">Origen: {a.origin}</p>

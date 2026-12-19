@@ -8,6 +8,7 @@ members = [
   "crates/nova-providers",
   "crates/nova-launcher",
   "crates/nova-memory",
+  "crates/nova-gpulab",
   "crates/nova-restore",
   "crates/nova-storage",
   "crates/nova-engine",
@@ -29,6 +30,7 @@ nova-detection = { path = "crates/nova-detection" }
 nova-providers = { path = "crates/nova-providers" }
 nova-launcher = { path = "crates/nova-launcher" }
 nova-memory = { path = "crates/nova-memory" }
+nova-gpulab = { path = "crates/nova-gpulab" }
 nova-restore = { path = "crates/nova-restore" }
 nova-storage = { path = "crates/nova-storage" }
 nova-engine = { path = "crates/nova-engine" }
